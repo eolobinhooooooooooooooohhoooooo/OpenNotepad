@@ -9,16 +9,6 @@
 namespace onp {
 namespace {
 
-std::filesystem::path settingsFile() {
-    PWSTR folder = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder))) {
-        return {};
-    }
-    const auto path = std::filesystem::path(folder) / L"OpenNotepad" / L"settings.ini";
-    CoTaskMemFree(folder);
-    return path;
-}
-
 std::wstring value(const std::filesystem::path &file, const wchar_t *section, const wchar_t *key,
                    const wchar_t *fallback = L"") {
     std::array<wchar_t, 32768> buffer{};
@@ -34,9 +24,26 @@ int number(const std::filesystem::path &file, const wchar_t *key, int fallback, 
 
 } // namespace
 
+std::filesystem::path Settings::dataDirectory() {
+    const DWORD needed = GetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr, 0);
+    if (needed > 1) {
+        std::wstring value(needed, L'\0');
+        GetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", value.data(), needed);
+        value.resize(needed - 1);
+        return value;
+    }
+    PWSTR folder = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder))) {
+        return std::filesystem::temp_directory_path() / L"OpenNotepad";
+    }
+    const auto path = std::filesystem::path(folder) / L"OpenNotepad";
+    CoTaskMemFree(folder);
+    return path;
+}
+
 Settings Settings::load() {
     Settings settings;
-    const auto file = settingsFile();
+    const auto file = dataDirectory() / L"settings.ini";
     if (file.empty()) {
         return settings;
     }
@@ -53,6 +60,7 @@ Settings Settings::load() {
             settings.lineHeight = 120;
     }
     settings.wrap = number(file, L"Wrap", 1, 0, 1) != 0;
+    settings.autoSave = number(file, L"AutoSave", 1, 0, 1) != 0;
     settings.windowWidth = number(file, L"WindowWidth", 1100, 480, 2400);
     settings.windowHeight = number(file, L"WindowHeight", 780, 320, 1800);
     for (int i = 0; i < 8; ++i) {
@@ -68,7 +76,7 @@ Settings Settings::load() {
 }
 
 bool Settings::save() const {
-    const auto file = settingsFile();
+    const auto file = dataDirectory() / L"settings.ini";
     if (file.empty()) {
         return false;
     }
@@ -101,6 +109,7 @@ bool Settings::save() const {
     ok = WritePrivateProfileStringW(L"Appearance", L"PageWidth", nullptr, file.c_str()) && ok;
     ok = WritePrivateProfileStringW(L"Appearance", L"Margin", nullptr, file.c_str()) && ok;
     write(L"Wrap", wrap ? 1 : 0);
+    write(L"AutoSave", autoSave ? 1 : 0);
     write(L"WindowWidth", windowWidth);
     write(L"WindowHeight", windowHeight);
     ok = WritePrivateProfileStringW(L"Recent", nullptr, nullptr, file.c_str()) && ok;

@@ -65,6 +65,8 @@ Testing/
 *.pch
 *.log
 *.tmp
+*.onp
+*.onp.lock
 *.bak
 *.user
 *.suo

@@ -222,7 +222,7 @@ std::vector<unsigned char> Document::encode(const std::wstring &updatedText) con
                                                nullptr, 0, nullptr, legacy ? &substituted : nullptr);
         if (!length || substituted) {
             throw std::runtime_error(
-                "Some characters cannot be saved in this encoding. Choose UTF-8 in Settings.");
+                "Some characters cannot be saved in this encoding. Choose UTF-8 in the File menu.");
         }
         result.resize(static_cast<size_t>(length));
         if (!WideCharToMultiByte(page, flags, output.data(), static_cast<int>(output.size()),

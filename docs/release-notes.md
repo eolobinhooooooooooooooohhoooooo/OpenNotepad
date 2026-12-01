@@ -1,14 +1,18 @@
-## OpenNotepad 0.1.2
+## OpenNotepad 0.1.3
 
-A compact, full-window layout for reading and editing text.
+A compact title bar with action icons, a centered document title and window controls.
 
-- Removed the centered page, large headings, subtitles, and decorative button backgrounds.
-- Text now fills the window, with only a 4-pixel text inset, a 32-pixel toolbar, and a 22-pixel status bar at 100% scaling.
-- Uses 12-point text and compact line spacing by default. The previous default typography is migrated without changing document contents or other custom font choices.
-- Removed page-width and margin settings; existing saved margins no longer restrict the text area.
-- Supports smaller windows down to 480 × 320, with regression checks at three window sizes.
-- Reading mode, file editing, encodings, and the offline multi-architecture installer are unchanged.
+- Integrated one-row title and toolbar layout with neutral colors and settings panel.
+- Autosave is on by default. Pause in typing to save; turn it off in Settings.
+- Unsaved notes and external conflicts keep a local recovery draft. On the next launch, drafts are recovered as editable, still-unsaved text.
+- Named files keep their encoding, BOM, and line endings during saves.
+- Recovery, settings, toolbar geometry, and window controls are covered by automated UI checks.
+- Each window has a separately locked draft. Damaged drafts are retained rather than deleted.
+- Use File > Recover saved note to open remaining drafts; notes active in another window are skipped.
+- Clearing recent files no longer restores the current file to history when the window closes.
+- Plain-text files with UTF-8, UTF-16, and explicit Windows-1252 support.
+- Offline installer with automatic native x86/x64/ARM64 app selection.
 
 Download **OpenNotepad-Setup.exe** for the normal installation. Portable ZIPs are optional; choose the one matching your Windows architecture.
 
-This is an unsigned prerelease. Windows SmartScreen may display a warning. Windows 10 older builds and ARM64 hardware have not yet been runtime-tested; see the repository's compatibility notes. PDF/Office documents, rendered Markdown, autosave, and tabs are not included. Large-file loading is synchronous; files over 64 MB are rejected.
+This is an unsigned prerelease. Windows SmartScreen may display a warning. Windows 10 older builds and ARM64 hardware have not yet been runtime-tested; see the repository's compatibility notes. PDF/Office documents, rendered Markdown, and tabs are not included. Large-file loading is synchronous; files over 64 MB are rejected.

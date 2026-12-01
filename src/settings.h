@@ -16,10 +16,13 @@ struct Settings {
     std::wstring font = L"Segoe UI";
     int fontSize = defaultFontSize;
     int lineHeight = 120;
+    bool autoSave = true;
     bool wrap = true;
     int windowWidth = 1100;
     int windowHeight = 780;
     std::vector<RecentFile> recent;
+
+    static std::filesystem::path dataDirectory();
 
     static Settings load();
     bool save() const;

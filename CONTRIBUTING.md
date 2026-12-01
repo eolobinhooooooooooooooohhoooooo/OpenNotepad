@@ -19,6 +19,7 @@ Before opening a pull request:
 - Run the tests and keep `/W4 /WX` builds clean.
 - Format C++ with the repository's `.clang-format`.
 - Check opening, saving, undo, reading mode, and keyboard navigation.
+- Keep recovery tests isolated with `OPENNOTEPAD_DATA_DIR`; never use personal drafts or preferences as fixtures.
 - Test at different DPI settings if the layout changes.
 - Keep comments for non-obvious decisions. Avoid unrelated refactors.
 

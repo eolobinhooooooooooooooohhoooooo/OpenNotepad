@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 101 file/history checks and 49 UI checks passed; install, reinstall, and uninstall tested |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 150 automated checks passed |
+| Windows 11, build 26300 | x64 | 101 file/history, 452 recovery, and 186 UI checks passed |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 739 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Native binary cross-built successfully; hardware runtime testing pending |
 
@@ -23,6 +23,12 @@ The x64 executable's import table contains only Windows system libraries; it doe
 - Likely binary files, UTF-32, invalid Unicode, and files over 64 MB are rejected. Control-character detection is a heuristic; some text logs containing terminal control sequences are intentionally rejected.
 - Unchanged mixed-line-ending files round-trip byte-for-byte. Saving edited mixed-ending text asks before normalizing to the selected line ending.
 - The file limit is a safety cap, not a guarantee of smooth editing near 64 MB. Large-file loading is synchronous in this first release; use a dedicated large-file viewer if responsiveness is important.
-- One document per window. No autosave or crash recovery: save important work explicitly.
-- Recent files and reading positions are local and clearable. Unsaved text is not stored between sessions.
+- One document per window. Separate windows keep independent recovery drafts.
+- Recent files and reading positions are local and clearable.
+- Autosave waits for a short typing pause and is on by default. It saves named files in place and keeps unsaved notes as local drafts.
+- A file changed by another program is not overwritten automatically; the draft is retained. Choose Save and confirm, or Save as.
+- A draft is recovered at the next launch without a file argument. Use File > Recover saved note for remaining drafts. Recovered text stays marked as unsaved. A recovered conflict is detached from the changed original.
+- Mixed line endings are not normalized by autosave; the manual Save confirmation still applies.
+- Turning autosave off keeps the normal close prompt.
+- Recovery writes and named-file saves run synchronously after a typing pause. Keep explicit backups for important work; edits made since the last completed autosave can still be lost in a crash.
 - No PDF, DOCX, RTF, or EPUB support in this release.

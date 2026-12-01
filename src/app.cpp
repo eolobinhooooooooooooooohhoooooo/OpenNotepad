@@ -1,5 +1,8 @@
 #include "app.h"
+#include "commands.h"
 #include "resource.h"
+
+#include <windowsx.h>
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -12,53 +15,13 @@
 #include <array>
 #include <cwctype>
 #include <limits>
+#include <utility>
 
 namespace onp {
 namespace {
 
-enum Command {
-    File = 200,
-    New,
-    Open,
-    Save,
-    SaveAs,
-    Reading,
-    Pin,
-    Preferences,
-    Find,
-    FindNext,
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-    Wrap,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
-    ClearHistory,
-    FontSegoe,
-    FontGeorgia,
-    FontCambria,
-    SpacingCompact,
-    SpacingComfortable,
-    SpacingAiry,
-    EncodingUtf8,
-    EncodingUtf8Bom,
-    EncodingUtf16LE,
-    EncodingUtf16BE,
-    EncodingLegacy,
-    EndingCrLf,
-    EndingLf,
-    EndingCr,
-    About,
-    Exit,
-    RecentFirst = 400
-};
-
 constexpr wchar_t windowClass[] = L"OpenNotepad.MainWindow";
-constexpr int toolbarHeight = 32;
+constexpr int toolbarHeight = 34;
 constexpr int statusHeight = 22;
 constexpr wchar_t fileFilter[] = L"Text "
                                  L"documents\0*.txt;*.text;*.log;*.md;*.markdown;*.csv;*.tsv;*.ini;*.cfg;*."
@@ -87,6 +50,15 @@ HFONT font(int size, int dpi) {
                        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
 
+struct FlagScope {
+    bool &flag;
+    bool previous;
+    explicit FlagScope(bool &value) : flag(value), previous(std::exchange(value, true)) {}
+    ~FlagScope() {
+        flag = previous;
+    }
+};
+
 } // namespace
 
 App::App(HINSTANCE instance) : instance_(instance), settings_(Settings::load()) {}
@@ -100,6 +72,8 @@ App::~App() {
         DeleteObject(backgroundBrush_);
     if (surfaceBrush_)
         DeleteObject(surfaceBrush_);
+    if (panelBrush_)
+        DeleteObject(panelBrush_);
     if (richEdit_)
         FreeLibrary(richEdit_);
 }
@@ -159,9 +133,13 @@ int App::run(int show, const std::filesystem::path &initialFile) {
     UpdateWindow(window_);
     if (!initialFile.empty()) {
         open(initialFile);
+    } else {
+        openDraft();
     }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (settingsWindow_ && IsDialogMessageW(settingsWindow_, &message))
+            continue;
         if (findDialog_ && IsDialogMessageW(findDialog_, &message))
             continue;
         if (TranslateAcceleratorW(window_, accelerators_, &message))
@@ -199,11 +177,16 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         updateColors();
         createControls();
         applyAppearance();
+        updateTitle();
+        SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         DragAcceptFiles(window_, TRUE);
         SetTimer(window_, 1, 500, nullptr);
         return 0;
     case WM_SIZE:
         layout();
+        SetWindowTextW(GetDlgItem(window_, Maximize), IsZoomed(window_) ? L"Restore" : L"Maximize");
+        InvalidateRect(GetDlgItem(window_, Maximize), nullptr, TRUE);
         InvalidateRect(window_, nullptr, FALSE);
         return 0;
     case WM_GETMINMAXINFO: {
@@ -211,6 +194,60 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         info->ptMinTrackSize = {px(480), px(320)};
         return 0;
     }
+    case WM_NCCALCSIZE: {
+        auto rect = reinterpret_cast<RECT *>(lParam);
+        const LONG top = rect->top;
+        DefWindowProcW(window_, message, wParam, lParam);
+        rect->top = top;
+        if (IsZoomed(window_)) {
+            MONITORINFO monitor{sizeof(monitor)};
+            if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor))
+                rect->top = monitor.rcWork.top;
+        }
+        return 0;
+    }
+    case WM_NCHITTEST: {
+        POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        POINT local = point;
+        ScreenToClient(window_, &local);
+        RECT client{};
+        GetClientRect(window_, &client);
+        const int border = px(5);
+        if (!IsZoomed(window_)) {
+            const bool left = local.x < border;
+            const bool right = local.x >= client.right - border;
+            const bool top = local.y < border;
+            const bool bottom = local.y >= client.bottom - border;
+            if (top)
+                return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+            if (bottom)
+                return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (left)
+                return HTLEFT;
+            if (right)
+                return HTRIGHT;
+        }
+        if (local.y < px(toolbarHeight)) {
+            const HWND child = ChildWindowFromPointEx(window_, local, CWP_SKIPINVISIBLE);
+            return child && child != window_ ? HTCLIENT : HTCAPTION;
+        }
+        break;
+    }
+    case WM_NCLBUTTONDBLCLK:
+        if (wParam == HTCAPTION) {
+            SendMessageW(window_, WM_SYSCOMMAND, IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+            return 0;
+        }
+        break;
+    case WM_NCRBUTTONUP:
+        if (wParam == HTCAPTION) {
+            systemMenu(POINT{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+            return 0;
+        }
+        break;
+    case WM_NCACTIVATE:
+        InvalidateRect(window_, nullptr, FALSE);
+        return TRUE;
     case WM_DPICHANGED: {
         dpi_ = HIWORD(wParam);
         const auto rect = reinterpret_cast<RECT *>(lParam);
@@ -234,19 +271,64 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return TRUE;
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(lParam) == editor_) {
-            if (HIWORD(wParam) == EN_CHANGE && !loading_)
+            if (HIWORD(wParam) == EN_CHANGE && !loading_) {
+                SendMessageW(editor_, EM_SETMODIFY, TRUE, 0);
+                statsDirty_ = true;
+                deadline_ = GetTickCount64() + 900;
+                autoSaveError_ = false;
+                saveState_.clear();
                 updateTitle();
+            }
         } else {
             command(LOWORD(wParam));
         }
         return 0;
     case WM_NOTIFY:
+        if (reinterpret_cast<NMHDR *>(lParam)->code == TTN_GETDISPINFOW) {
+            auto info = reinterpret_cast<NMTTDISPINFOW *>(lParam);
+            tooltipText_ = controlText(reinterpret_cast<HWND>(info->hdr.idFrom));
+            if (static_cast<int>(GetDlgCtrlID(reinterpret_cast<HWND>(info->hdr.idFrom))) == AutoSaveSetting &&
+                !saveState_.empty())
+                tooltipText_ += L": " + saveState_;
+            info->lpszText = tooltipText_.data();
+            return 0;
+        }
         if (reinterpret_cast<NMHDR *>(lParam)->hwndFrom == editor_)
             updateStatus();
         return 0;
     case WM_TIMER:
+        if (deadline_ && GetTickCount64() >= deadline_ && !manualSaving_ && !loading_) {
+            deadline_ = 0;
+            if (settings_.autoSave && !autoSaving_ &&
+                (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_))
+                autoSave();
+        }
         updateStatus();
         return 0;
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window_, 0};
+        TrackMouseEvent(&tracking);
+        const auto control = ChildWindowFromPointEx(
+            window_, POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, CWP_SKIPINVISIBLE);
+        const int id = control ? static_cast<int>(GetDlgCtrlID(control)) : 0;
+        if (id && id != hovered_) {
+            const int previous = hovered_;
+            hovered_ = id;
+            if (previous)
+                InvalidateRect(GetDlgItem(window_, previous), nullptr, TRUE);
+            InvalidateRect(GetDlgItem(window_, id), nullptr, TRUE);
+        } else if (!id && hovered_) {
+            InvalidateRect(GetDlgItem(window_, hovered_), nullptr, TRUE);
+            hovered_ = 0;
+        }
+        break;
+    }
+    case WM_MOUSELEAVE:
+        if (hovered_) {
+            InvalidateRect(GetDlgItem(window_, hovered_), nullptr, TRUE);
+            hovered_ = 0;
+        }
+        break;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORDLG: {
@@ -271,10 +353,20 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             SetFocus(editor_);
         return 0;
     case WM_QUERYENDSESSION:
+        if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_) {
+            if (settings_.autoSave && autoSave())
+                return TRUE;
+        }
         return confirmDiscard() ? TRUE : FALSE;
     case WM_CLOSE:
-        if (!confirmDiscard())
-            return 0;
+        if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_) {
+            if (settings_.autoSave) {
+                if (!autoSave() && !confirmDiscard())
+                    return 0;
+            } else if (!confirmDiscard()) {
+                return 0;
+            }
+        }
         rememberPosition();
         if (!IsZoomed(window_) && !IsIconic(window_)) {
             RECT rect{};
@@ -285,6 +377,8 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         settings_.save();
         if (findDialog_)
             DestroyWindow(findDialog_);
+        if (settingsWindow_)
+            DestroyWindow(settingsWindow_);
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
@@ -296,17 +390,34 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
 }
 
 void App::createControls() {
-    const std::array<std::pair<int, const wchar_t *>, 6> items{{{File, L"File"},
-                                                                {Open, L"Open"},
-                                                                {Save, L"Save"},
-                                                                {Reading, L"Read mode"},
-                                                                {Pin, L"Pin"},
-                                                                {Preferences, L"Settings"}}};
+    const std::array<std::pair<int, const wchar_t *>, 12> items{{{File, L"File (F10)"},
+                                                                 {Open, L"Open (Ctrl+O)"},
+                                                                 {Reading, L"Reading mode (Ctrl+R)"},
+                                                                 {Pin, L"Always on top (Ctrl+Shift+T)"},
+                                                                 {Save, L"Save (Ctrl+S)"},
+                                                                 {Undo, L"Undo (Ctrl+Z)"},
+                                                                 {Redo, L"Redo (Ctrl+Y)"},
+                                                                 {Preferences, L"Settings"},
+                                                                 {Minimize, L"Minimize"},
+                                                                 {Maximize, L"Maximize"},
+                                                                 {CloseWindow, L"Close"},
+                                                                 {AutoSaveSetting, L"Auto Save"}}};
     for (const auto &item : items) {
         const HWND button = CreateWindowExW(
             0, L"BUTTON", item.second, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, window_,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(item.first)), instance_, nullptr);
         buttons_.push_back(button);
+        SetWindowSubclass(button, buttonProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    }
+    tooltip_ =
+        CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0,
+                        0, 0, 0, window_, nullptr, instance_, nullptr);
+    TOOLINFOW tip{sizeof(tip), TTF_SUBCLASS | TTF_IDISHWND};
+    tip.hwnd = window_;
+    tip.lpszText = LPSTR_TEXTCALLBACKW;
+    for (const auto button : buttons_) {
+        tip.uId = reinterpret_cast<UINT_PTR>(button);
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tip));
     }
     editor_ = CreateWindowExW(0, MSFTEDIT_CLASS, L"",
                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_NOHIDESEL |
@@ -326,22 +437,26 @@ void App::updateColors() {
     HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
     highContrast_ = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-    background_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(26, 30, 36);
-    surface_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(26, 30, 36);
+    background_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(32, 32, 32);
+    surface_ = background_;
     foreground_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(225, 229, 235);
     muted_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(157, 166, 181);
-    accent_ = highContrast_ ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(232, 187, 112);
+    accent_ = highContrast_ ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(95, 190, 235);
     if (backgroundBrush_)
         DeleteObject(backgroundBrush_);
     if (surfaceBrush_)
         DeleteObject(surfaceBrush_);
+    if (panelBrush_)
+        DeleteObject(panelBrush_);
     backgroundBrush_ = CreateSolidBrush(background_);
     surfaceBrush_ = CreateSolidBrush(surface_);
+    panelBrush_ = CreateSolidBrush(highContrast_ ? surface_ : RGB(43, 43, 43));
     const BOOL dark = highContrast_ ? FALSE : TRUE;
     DwmSetWindowAttribute(window_, 20, &dark, sizeof(dark));
 }
 
 void App::applyAppearance() {
+    FlagScope presentation(loading_);
     if (uiFont_)
         DeleteObject(uiFont_);
     uiFont_ = font(10, dpi_);
@@ -376,19 +491,25 @@ void App::applyAppearance() {
 void App::layout() {
     if (!editor_)
         return;
+    FlagScope presentation(loading_);
     RECT client{};
     GetClientRect(window_, &client);
     const int width = client.right;
     const int height = client.bottom;
     const auto place = [&](int id, int x, int w) {
-        MoveWindow(GetDlgItem(window_, id), x, px(2), px(w), px(28), TRUE);
+        MoveWindow(GetDlgItem(window_, id), x, 0, px(w), px(toolbarHeight), TRUE);
     };
-    place(File, px(4), 44);
-    place(Open, px(48), 52);
-    place(Save, px(100), 48);
-    place(Reading, width - px(228), 100);
-    place(Pin, width - px(124), 44);
-    place(Preferences, width - px(76), 72);
+    place(File, 0, 32);
+    place(Open, px(32), 32);
+    place(Reading, px(64), 32);
+    place(Pin, px(96), 32);
+    place(Save, px(128), 32);
+    place(Undo, px(160), 32);
+    place(Redo, px(192), 32);
+    place(Preferences, width - px(174), 36);
+    place(Minimize, width - px(138), 46);
+    place(Maximize, width - px(92), 46);
+    place(CloseWindow, width - px(46), 46);
     MoveWindow(editor_, 0, px(toolbarHeight), width, std::max(0, height - px(toolbarHeight + statusHeight)),
                TRUE);
     RECT textRect{};
@@ -411,6 +532,7 @@ void App::layout() {
     SendMessageW(editor_, EM_SETMODIFY, dirty, 0);
     SendMessageW(editor_, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(editor_, nullptr, TRUE);
+    layoutStatus();
 }
 
 void App::paint() {
@@ -421,73 +543,289 @@ void App::paint() {
     FillRect(dc, &client, backgroundBrush_);
     SetBkMode(dc, TRANSPARENT);
     RECT divider{0, px(toolbarHeight) - 1, client.right, px(toolbarHeight)};
-    const HBRUSH dividerBrush = CreateSolidBrush(highContrast_ ? foreground_ : RGB(42, 48, 57));
+    const HBRUSH dividerBrush = CreateSolidBrush(highContrast_ ? foreground_ : RGB(59, 59, 59));
     FillRect(dc, &divider, dividerBrush);
     divider = {0, client.bottom - px(statusHeight), client.right, client.bottom - px(statusHeight) + 1};
     FillRect(dc, &divider, dividerBrush);
-    DeleteObject(dividerBrush);
     SelectObject(dc, uiFont_);
-    SetTextColor(dc, muted_);
-    RECT status{px(8), client.bottom - px(statusHeight), client.right - px(8), client.bottom};
-    std::wstring left = reading_ ? L"Read-only" : L"Editing";
-    if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_)
-        left += L"  •  Unsaved";
-    DrawTextW(dc, left.c_str(), -1, &status, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    std::wstring right = encodingName(document_.encoding);
-    right += L"   ·   ";
-    right += document_.mixedEndings ? L"Mixed endings" : lineEndingName(document_.lineEnding);
-    right += L"   ·   " + std::to_wstring(settings_.fontSize) + L" pt";
-    if (reading_) {
-        SCROLLINFO scroll{sizeof(scroll), SIF_ALL, 0, 0, 0, 0, 0};
-        GetScrollInfo(editor_, SB_VERT, &scroll);
-        const int range = scroll.nMax - static_cast<int>(scroll.nPage) + 1;
-        const int progress = range > 0 ? std::clamp(scroll.nPos * 100 / range, 0, 100) : 100;
-        right += L"   ·   " + std::to_wstring(progress) + L"%";
+    RECT title{px(232), 0, client.right - px(182), px(toolbarHeight)};
+    const int half = std::min(client.right / 2 - title.left, title.right - client.right / 2);
+    if (half >= px(40)) {
+        title.left = client.right / 2 - half;
+        title.right = client.right / 2 + half;
     }
-    DrawTextW(dc, right.c_str(), -1, &status, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+    SetTextColor(dc, foreground_);
+    auto titleText = caption();
+    if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_)
+        titleText += L" *";
+    DrawTextW(dc, titleText.c_str(), -1, &title,
+              DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetTextColor(dc, muted_);
+    for (const auto &part : statusParts_) {
+        RECT line{part.first.left, part.first.top + 1, part.first.left + 1, part.first.bottom};
+        FillRect(dc, &line, dividerBrush);
+        RECT text = part.first;
+        InflateRect(&text, -px(8), 0);
+        DrawTextW(dc, part.second.c_str(), -1, &text,
+                  DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    DeleteObject(dividerBrush);
     EndPaint(window_, &paint);
+}
+
+void App::layoutStatus() {
+    if (!editor_)
+        return;
+    RECT client{};
+    GetClientRect(window_, &client);
+    CHARRANGE selection{};
+    SendMessageW(editor_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    const auto row = SendMessageW(editor_, EM_EXLINEFROMCHAR, 0, selection.cpMin);
+    const auto start = SendMessageW(editor_, EM_LINEINDEX, static_cast<WPARAM>(row), 0);
+    SCROLLINFO scroll{sizeof(scroll), SIF_ALL, 0, 0, 0, 0, 0};
+    GetScrollInfo(editor_, SB_VERT, &scroll);
+    const auto range = static_cast<long long>(scroll.nMax) - scroll.nPage + 1;
+    const auto percent =
+        range > 0 ? std::clamp(static_cast<long long>(scroll.nPos) * 1000 / range, 0LL, 1000LL) : 0;
+    std::wstring autosave = !settings_.autoSave ? L"Auto Save off"
+                            : autoSaveError_    ? L"Save paused"
+                                                : L"Auto Save";
+    std::vector<std::wstring> fields{
+        autosave,
+        L"Ln " + std::to_wstring(row + 1) + L", Col " + std::to_wstring(selection.cpMin - start + 1),
+        std::to_wstring(percent / 10) + L"." + std::to_wstring(percent % 10) + L"%",
+        std::to_wstring(characters_) + L" characters",
+        document_.mixedEndings                     ? L"Mixed endings"
+        : document_.lineEnding == LineEnding::CrLf ? L"Win (CRLF)"
+        : document_.lineEnding == LineEnding::Lf   ? L"Unix (LF)"
+                                                   : L"Mac (CR)",
+        std::wstring(L"Encoding: ") + encodingName(document_.encoding)};
+    HDC dc = GetDC(window_);
+    const auto previous = SelectObject(dc, uiFont_);
+    std::vector<int> widths;
+    int total = 0;
+    for (const auto &field : fields) {
+        SIZE size{};
+        GetTextExtentPoint32W(dc, field.c_str(), static_cast<int>(field.size()), &size);
+        widths.push_back(size.cx + px(20));
+        total += widths.back();
+    }
+    SelectObject(dc, previous);
+    ReleaseDC(window_, dc);
+    for (const size_t optional : {size_t{2}, size_t{4}, size_t{3}, size_t{1}}) {
+        if (total <= client.right)
+            break;
+        total -= widths[optional];
+        widths[optional] = 0;
+    }
+    statusParts_.clear();
+    int x = std::max(0, static_cast<int>(client.right) - total);
+    SetWindowTextW(GetDlgItem(window_, AutoSaveSetting), autosave.c_str());
+    MoveWindow(GetDlgItem(window_, AutoSaveSetting), x, client.bottom - px(statusHeight), widths[0],
+               px(statusHeight), TRUE);
+    x += widths[0];
+    for (size_t i = 1; i < fields.size(); ++i) {
+        if (!widths[i])
+            continue;
+        statusParts_.push_back(
+            {RECT{x, client.bottom - px(statusHeight), x + widths[i], client.bottom}, fields[i]});
+        x += widths[i];
+    }
 }
 
 void App::drawButton(const DRAWITEMSTRUCT &item) {
     FillRect(item.hDC, &item.rcItem, backgroundBrush_);
     const bool active = (item.CtlID == Reading && reading_) || (item.CtlID == Pin && pinned_);
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
-    if (pressed || (highContrast_ && active)) {
-        const HBRUSH brush = CreateSolidBrush(highContrast_ ? GetSysColor(COLOR_HIGHLIGHT) : RGB(43, 48, 56));
+    const bool hover = hovered_ == static_cast<int>(item.CtlID);
+    if (pressed || hover || (highContrast_ && active)) {
+        const COLORREF fill = item.CtlID == CloseWindow && hover ? RGB(196, 62, 62)
+                              : highContrast_ && active          ? GetSysColor(COLOR_HIGHLIGHT)
+                                                                 : RGB(42, 47, 55);
+        const HBRUSH brush = CreateSolidBrush(fill);
         FillRect(item.hDC, &item.rcItem, brush);
         DeleteObject(brush);
     }
+    RECT rule = item.rcItem;
+    if (item.CtlID == AutoSaveSetting)
+        rule.bottom = rule.top + 1;
+    else
+        rule.top = rule.bottom - 1;
+    const auto divider = CreateSolidBrush(highContrast_ ? foreground_ : RGB(59, 59, 59));
+    FillRect(item.hDC, &rule, divider);
+    if (item.CtlID == AutoSaveSetting) {
+        rule = item.rcItem;
+        rule.right = rule.left + 1;
+        FillRect(item.hDC, &rule, divider);
+    }
+    DeleteObject(divider);
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, highContrast_
-                               ? GetSysColor(active || pressed ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
-                           : active ? accent_
-                                    : foreground_);
+    const COLORREF ink = highContrast_
+                             ? GetSysColor(active || pressed ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
+                         : item.CtlID == CloseWindow && hover ? RGB(255, 255, 255)
+                         : active                             ? accent_
+                                                              : foreground_;
     SelectObject(item.hDC, uiFont_);
-    auto text = controlText(item.hwndItem);
     RECT rect = item.rcItem;
-    DrawTextW(item.hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    if (item.CtlID == AutoSaveSetting) {
+        SetTextColor(item.hDC, autoSaveError_ && !highContrast_ ? RGB(235, 184, 100) : muted_);
+        auto label = controlText(item.hwndItem);
+        DrawTextW(item.hDC, label.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    } else {
+        drawIcon(item.hDC, item.CtlID, rect,
+                 IsWindowEnabled(item.hwndItem) ? ink
+                 : highContrast_                ? GetSysColor(COLOR_GRAYTEXT)
+                                                : RGB(95, 95, 95));
+    }
     if (active && !highContrast_) {
-        RECT underline{rect.left + px(8), rect.bottom - px(2), rect.right - px(8), rect.bottom};
+        RECT underline{rect.left + px(9), rect.bottom - 2, rect.right - px(9), rect.bottom};
         const HBRUSH brush = CreateSolidBrush(accent_);
         FillRect(item.hDC, &underline, brush);
         DeleteObject(brush);
     }
     if (item.itemState & ODS_FOCUS) {
-        InflateRect(&rect, -px(4), -px(4));
+        InflateRect(&rect, -px(4), -px(3));
         DrawFocusRect(item.hDC, &rect);
     }
 }
 
+void App::drawIcon(HDC dc, int id, const RECT &rect, COLORREF color) {
+    const int cx = (rect.left + rect.right) / 2;
+    const int cy = (rect.top + rect.bottom) / 2;
+    const HPEN pen = CreatePen(PS_SOLID, std::max(1, px(1)), color);
+    const auto oldPen = SelectObject(dc, pen);
+    const auto oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+    switch (id) {
+    case File:
+        DrawIconEx(dc, cx - px(9), cy - px(9), reinterpret_cast<HICON>(GetClassLongPtrW(window_, GCLP_HICON)),
+                   px(18), px(18), 0, nullptr, DI_NORMAL);
+        break;
+    case Open:
+        MoveToEx(dc, cx - px(6), cy + px(5), nullptr);
+        LineTo(dc, cx - px(6), cy - px(5));
+        LineTo(dc, cx - px(1), cy - px(5));
+        LineTo(dc, cx + px(1), cy - px(3));
+        LineTo(dc, cx + px(6), cy - px(3));
+        LineTo(dc, cx + px(6), cy + px(5));
+        LineTo(dc, cx - px(6), cy + px(5));
+        MoveToEx(dc, cx - px(5), cy - px(1), nullptr);
+        LineTo(dc, cx + px(5), cy - px(1));
+        break;
+    case Save:
+        Rectangle(dc, cx - px(6), cy - px(6), cx + px(6), cy + px(6));
+        Rectangle(dc, cx - px(3), cy - px(6), cx + px(3), cy - px(1));
+        break;
+    case Reading:
+        Rectangle(dc, cx - px(6), cy - px(5), cx + px(6), cy + px(5));
+        MoveToEx(dc, cx, cy - px(4), nullptr);
+        LineTo(dc, cx, cy + px(4));
+        break;
+    case Pin:
+        MoveToEx(dc, cx - px(3), cy - px(6), nullptr);
+        LineTo(dc, cx + px(3), cy - px(6));
+        LineTo(dc, cx + px(2), cy - px(4));
+        LineTo(dc, cx + px(2), cy);
+        LineTo(dc, cx + px(4), cy + px(2));
+        LineTo(dc, cx - px(4), cy + px(2));
+        LineTo(dc, cx - px(2), cy);
+        LineTo(dc, cx - px(2), cy - px(4));
+        LineTo(dc, cx - px(3), cy - px(6));
+        MoveToEx(dc, cx, cy + px(2), nullptr);
+        LineTo(dc, cx, cy + px(7));
+        break;
+    case Preferences:
+        Ellipse(dc, cx - px(5), cy - px(5), cx + px(5), cy + px(5));
+        Ellipse(dc, cx - px(2), cy - px(2), cx + px(2), cy + px(2));
+        for (const POINT direction : {POINT{1, 0}, POINT{0, 1}, POINT{1, 1}, POINT{1, -1}}) {
+            const int inner = direction.x && direction.y ? 3 : 5;
+            const int outer = direction.x && direction.y ? 5 : 7;
+            for (const int sign : {-1, 1}) {
+                MoveToEx(dc, cx + sign * direction.x * px(inner), cy + sign * direction.y * px(inner),
+                         nullptr);
+                LineTo(dc, cx + sign * direction.x * px(outer), cy + sign * direction.y * px(outer));
+            }
+        }
+        break;
+    case Undo:
+    case Redo: {
+        const int direction = id == Undo ? 1 : -1;
+        POINT points[]{{cx - direction * px(6), cy - px(2)},
+                       {cx + direction * px(1), cy - px(2)},
+                       {cx + direction * px(5), cy + px(2)},
+                       {cx + direction * px(1), cy + px(6)}};
+        Polyline(dc, points, 4);
+        MoveToEx(dc, cx - direction * px(2), cy - px(6), nullptr);
+        LineTo(dc, cx - direction * px(6), cy - px(2));
+        LineTo(dc, cx - direction * px(2), cy + px(2));
+        break;
+    }
+    case Minimize:
+        MoveToEx(dc, cx - px(5), cy + px(2), nullptr);
+        LineTo(dc, cx + px(5), cy + px(2));
+        break;
+    case Maximize:
+        if (IsZoomed(window_)) {
+            Rectangle(dc, cx - px(5), cy - px(5), cx + px(3), cy + px(3));
+            MoveToEx(dc, cx - px(2), cy - px(2), nullptr);
+            LineTo(dc, cx + px(5), cy - px(2));
+            LineTo(dc, cx + px(5), cy + px(5));
+            LineTo(dc, cx - px(2), cy + px(5));
+            LineTo(dc, cx - px(2), cy - px(2));
+        } else {
+            Rectangle(dc, cx - px(5), cy - px(5), cx + px(5), cy + px(5));
+        }
+        break;
+    case CloseWindow:
+        MoveToEx(dc, cx - px(4), cy - px(4), nullptr);
+        LineTo(dc, cx + px(4), cy + px(4));
+        MoveToEx(dc, cx + px(4), cy - px(4), nullptr);
+        LineTo(dc, cx - px(4), cy + px(4));
+        break;
+    }
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(pen);
+}
+
 void App::updateTitle() {
-    std::wstring title = document_.path.empty() ? L"Untitled" : document_.path.filename().wstring();
+    updateCaption();
+    updateStatus();
+}
+
+std::wstring App::caption() const {
+    return document_.path.empty() ? L"Untitled" : document_.path.filename().wstring();
+}
+
+void App::updateCaption() {
+    std::wstring title = caption();
     if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_)
         title += L" *";
     title += L" — OpenNotepad";
     SetWindowTextW(window_, title.c_str());
-    updateStatus();
+    InvalidateRect(window_, nullptr, FALSE);
+}
+
+void App::systemMenu(POINT point) {
+    HMENU menu = GetSystemMenu(window_, FALSE);
+    SetMenuDefaultItem(menu, SC_CLOSE, FALSE);
+    const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, 0, window_, nullptr);
+    if (chosen)
+        PostMessageW(window_, WM_SYSCOMMAND, chosen, 0);
 }
 
 void App::updateStatus() {
+    if (statsDirty_ && editor_ && !loading_) {
+        GETTEXTLENGTHEX length{GTL_PRECISE | GTL_NUMCHARS, 1200};
+        const auto count = SendMessageW(editor_, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&length), 0);
+        characters_ = static_cast<size_t>(std::max<LRESULT>(0, count));
+        statsDirty_ = false;
+    }
+    if (editor_) {
+        EnableWindow(GetDlgItem(window_, Undo), !reading_ && SendMessageW(editor_, EM_CANUNDO, 0, 0));
+        EnableWindow(GetDlgItem(window_, Redo), !reading_ && SendMessageW(editor_, EM_CANREDO, 0, 0));
+        EnableWindow(GetDlgItem(window_, Save), !document_.path.empty() || GetWindowTextLengthW(editor_) > 0);
+        layoutStatus();
+    }
     RECT client{};
     GetClientRect(window_, &client);
     RECT status{0, client.bottom - px(statusHeight), client.right, client.bottom};
@@ -505,6 +843,7 @@ void App::setReading(bool value) {
     }
     InvalidateRect(window_, nullptr, FALSE);
     SetFocus(editor_);
+    updateStatus();
 }
 
 void App::showMenu(HMENU menu, HWND anchor) {
@@ -523,6 +862,7 @@ void App::fileMenu() {
     menuItem(menu, Open, L"Open…\tCtrl+O");
     menuItem(menu, Save, L"Save\tCtrl+S");
     menuItem(menu, SaveAs, L"Save as…\tCtrl+Shift+S");
+    menuItem(menu, RecoverDraft, L"Recover saved note…");
     if (!settings_.recent.empty()) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         HMENU recent = CreatePopupMenu();
@@ -539,44 +879,168 @@ void App::fileMenu() {
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     menuItem(menu, Find, L"Find and replace…\tCtrl+F");
+    HMENU encoding = CreatePopupMenu();
+    for (int value = EncodingUtf8; value <= EncodingLegacy; ++value)
+        menuItem(encoding, value, encodingName(static_cast<Encoding>(value - EncodingUtf8)),
+                 value - EncodingUtf8 == static_cast<int>(document_.encoding));
+    submenu(menu, encoding, L"Encoding");
+    HMENU endings = CreatePopupMenu();
+    for (int value = EndingCrLf; value <= EndingCr; ++value)
+        menuItem(endings, value, lineEndingName(static_cast<LineEnding>(value - EndingCrLf)),
+                 value - EndingCrLf == static_cast<int>(document_.lineEnding));
+    submenu(menu, endings, L"Line endings");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    menuItem(menu, ClearHistory, L"Clear recent files", false, !settings_.recent.empty());
+    menuItem(menu, About, L"About OpenNotepad");
     menuItem(menu, Exit, L"Exit");
     showMenu(menu, GetDlgItem(window_, File));
 }
 
-void App::settingsMenu() {
-    HMENU menu = CreatePopupMenu();
-    HMENU fonts = CreatePopupMenu();
-    menuItem(fonts, FontSegoe, L"Segoe UI", settings_.font == L"Segoe UI");
-    menuItem(fonts, FontGeorgia, L"Georgia", settings_.font == L"Georgia");
-    menuItem(fonts, FontCambria, L"Cambria", settings_.font == L"Cambria");
-    submenu(menu, fonts, L"Font");
-    HMENU size = CreatePopupMenu();
-    menuItem(size, ZoomIn, L"Increase\tCtrl++");
-    menuItem(size, ZoomOut, L"Decrease\tCtrl+-");
-    menuItem(size, ZoomReset, L"Reset to 12 pt\tCtrl+0");
-    submenu(menu, size, L"Text size");
-    HMENU spacing = CreatePopupMenu();
-    menuItem(spacing, SpacingCompact, L"Compact", settings_.lineHeight == 120);
-    menuItem(spacing, SpacingComfortable, L"Comfortable", settings_.lineHeight == 150);
-    menuItem(spacing, SpacingAiry, L"Airy", settings_.lineHeight == 180);
-    submenu(menu, spacing, L"Line spacing");
-    menuItem(menu, Wrap, L"Word wrap", settings_.wrap);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    HMENU encoding = CreatePopupMenu();
-    for (int id = EncodingUtf8; id <= EncodingLegacy; ++id) {
-        const auto value = static_cast<Encoding>(id - EncodingUtf8);
-        menuItem(encoding, static_cast<UINT>(id), encodingName(value), document_.encoding == value);
+void App::settingsDialog() {
+    if (settingsWindow_) {
+        DestroyWindow(settingsWindow_);
+        settingsWindow_ = nullptr;
+        return;
     }
-    submenu(menu, encoding, L"Save encoding");
-    HMENU endings = CreatePopupMenu();
-    menuItem(endings, EndingCrLf, L"Windows (CRLF)", document_.lineEnding == LineEnding::CrLf);
-    menuItem(endings, EndingLf, L"Unix (LF)", document_.lineEnding == LineEnding::Lf);
-    menuItem(endings, EndingCr, L"Classic Mac (CR)", document_.lineEnding == LineEnding::Cr);
-    submenu(menu, endings, L"Save line endings");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    menuItem(menu, ClearHistory, L"Clear recent files and reading positions");
-    menuItem(menu, About, L"About OpenNotepad");
-    showMenu(menu, GetDlgItem(window_, Preferences));
+    settingsWindow_ = CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), window_, settingsProc,
+                                         reinterpret_cast<LPARAM>(this));
+    if (settingsWindow_)
+        ShowWindow(settingsWindow_, SW_SHOW);
+}
+
+INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto app = reinterpret_cast<App *>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (message == WM_INITDIALOG) {
+        app = reinterpret_cast<App *>(lParam);
+        app->settingsWindow_ = dialog;
+        SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(app));
+        const std::array<const wchar_t *, 3> fonts{L"Segoe UI", L"Georgia", L"Cambria"};
+        for (const auto name : fonts)
+            SendDlgItemMessageW(dialog, IDC_FONTS, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+        SendDlgItemMessageW(dialog, IDC_FONTS, CB_SETCURSEL,
+                            app->settings_.font == L"Georgia"   ? 1
+                            : app->settings_.font == L"Cambria" ? 2
+                                                                : 0,
+                            0);
+        for (int size = 10; size <= 48; ++size) {
+            const auto label = std::to_wstring(size);
+            SendDlgItemMessageW(dialog, IDC_SIZES, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendDlgItemMessageW(dialog, IDC_SIZES, CB_SETCURSEL, app->settings_.fontSize - 10, 0);
+        SendDlgItemMessageW(dialog, IDC_SPACING, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Compact"));
+        SendDlgItemMessageW(dialog, IDC_SPACING, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Comfortable"));
+        SendDlgItemMessageW(dialog, IDC_SPACING, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Airy"));
+        SendDlgItemMessageW(dialog, IDC_SPACING, CB_SETCURSEL,
+                            app->settings_.lineHeight == 120   ? 0
+                            : app->settings_.lineHeight == 180 ? 2
+                                                               : 1,
+                            0);
+        CheckDlgButton(dialog, IDC_WRAP, app->settings_.wrap ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, IDC_AUTOSAVE, app->settings_.autoSave ? BST_CHECKED : BST_UNCHECKED);
+        RECT anchor{}, rect{};
+        GetWindowRect(GetDlgItem(app->window_, Preferences), &anchor);
+        GetWindowRect(dialog, &rect);
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(app->window_, MONITOR_DEFAULTTONEAREST), &monitor);
+        const LONG x =
+            std::clamp(anchor.right - rect.right + rect.left, monitor.rcWork.left,
+                       std::max(monitor.rcWork.left, monitor.rcWork.right - rect.right + rect.left));
+        const LONG y = std::max(monitor.rcWork.top, std::min(anchor.bottom + app->px(4),
+                                                             monitor.rcWork.bottom - rect.bottom + rect.top));
+        const BOOL dark = app->highContrast_ ? FALSE : TRUE;
+        DwmSetWindowAttribute(dialog, 20, &dark, sizeof(dark));
+        SetWindowPos(dialog, HWND_TOP, x, y, 0, 0, SWP_NOSIZE);
+        for (const int id : {IDC_FONTS, IDC_SIZES, IDC_SPACING, IDC_WRAP, IDC_AUTOSAVE, IDC_DONE})
+            SetWindowTheme(GetDlgItem(dialog, id), app->highContrast_ ? nullptr : L"DarkMode_Explorer",
+                           nullptr);
+        for (const int id : {IDC_FONTS, IDC_SIZES, IDC_SPACING}) {
+            const auto combo = GetDlgItem(dialog, id);
+            SetWindowSubclass(combo, comboProc, 1, reinterpret_cast<DWORD_PTR>(app));
+            SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), app->px(22));
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, app->px(20));
+        }
+        return TRUE;
+    }
+    if (!app)
+        return FALSE;
+    if (message == WM_DRAWITEM) {
+        const auto &item = *reinterpret_cast<DRAWITEMSTRUCT *>(lParam);
+        if (item.CtlType == ODT_COMBOBOX) {
+            const bool selected = (item.itemState & ODS_SELECTED) != 0;
+            const auto brush = CreateSolidBrush(selected             ? GetSysColor(COLOR_HIGHLIGHT)
+                                                : app->highContrast_ ? app->background_
+                                                                     : RGB(48, 48, 48));
+            FillRect(item.hDC, &item.rcItem, brush);
+            DeleteObject(brush);
+            if (item.itemID != static_cast<UINT>(-1)) {
+                const auto length = SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, item.itemID, 0);
+                if (length >= 0) {
+                    std::wstring label(static_cast<size_t>(length) + 1, L'\0');
+                    SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID,
+                                 reinterpret_cast<LPARAM>(label.data()));
+                    SetBkMode(item.hDC, TRANSPARENT);
+                    SetTextColor(item.hDC, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : app->foreground_);
+                    RECT rect = item.rcItem;
+                    rect.left += app->px(8);
+                    DrawTextW(item.hDC, label.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                }
+            }
+            return TRUE;
+        }
+    }
+    if (message == WM_ERASEBKGND) {
+        RECT client{};
+        GetClientRect(dialog, &client);
+        FillRect(reinterpret_cast<HDC>(wParam), &client, app->panelBrush_);
+        return TRUE;
+    }
+    if (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLORDLG || message == WM_CTLCOLORLISTBOX ||
+        message == WM_CTLCOLOREDIT) {
+        SetTextColor(reinterpret_cast<HDC>(wParam), app->foreground_);
+        SetBkColor(reinterpret_cast<HDC>(wParam), app->highContrast_ ? app->background_ : RGB(43, 43, 43));
+        return reinterpret_cast<INT_PTR>(app->panelBrush_);
+    }
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDC_DONE)) {
+        app->settingsWindow_ = nullptr;
+        DestroyWindow(dialog);
+        SetFocus(app->editor_);
+        return TRUE;
+    }
+    if (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL) {
+        DestroyWindow(dialog);
+        return TRUE;
+    }
+    if (message == WM_NCDESTROY)
+        app->settingsWindow_ = nullptr;
+    if (message == WM_COMMAND) {
+        if (LOWORD(wParam) == IDC_AUTOSAVE) {
+            app->settings_.autoSave = IsDlgButtonChecked(dialog, IDC_AUTOSAVE) == BST_CHECKED;
+            app->autoSaveError_ = false;
+            app->settings_.save();
+            if (app->settings_.autoSave)
+                app->deadline_ = GetTickCount64() + 100;
+            app->updateStatus();
+        } else if (LOWORD(wParam) == IDC_WRAP) {
+            app->settings_.wrap = IsDlgButtonChecked(dialog, IDC_WRAP) == BST_CHECKED;
+            app->applyAppearance();
+        } else if (HIWORD(wParam) == CBN_SELCHANGE) {
+            if (LOWORD(wParam) == IDC_FONTS) {
+                constexpr std::array<const wchar_t *, 3> fonts{L"Segoe UI", L"Georgia", L"Cambria"};
+                const auto selected = SendDlgItemMessageW(dialog, IDC_FONTS, CB_GETCURSEL, 0, 0);
+                if (selected >= 0 && selected < static_cast<LRESULT>(fonts.size()))
+                    app->settings_.font = fonts[static_cast<size_t>(selected)];
+            } else if (LOWORD(wParam) == IDC_SIZES) {
+                const auto selected = SendDlgItemMessageW(dialog, IDC_SIZES, CB_GETCURSEL, 0, 0);
+                if (selected >= 0 && selected <= 38)
+                    app->settings_.fontSize = 10 + static_cast<int>(selected);
+            } else if (LOWORD(wParam) == IDC_SPACING) {
+                const auto value = SendDlgItemMessageW(dialog, IDC_SPACING, CB_GETCURSEL, 0, 0);
+                app->settings_.lineHeight = value == 0 ? 120 : value == 2 ? 180 : 150;
+            }
+            app->applyAppearance();
+        }
+    }
+    return FALSE;
 }
 
 void App::command(int id) {
@@ -602,6 +1066,15 @@ void App::command(int id) {
     case SaveAs:
         save(true);
         break;
+    case RecoverDraft:
+        if (confirmDiscard()) {
+            discardDraft();
+            if (!openDraft())
+                MessageBoxW(window_,
+                            L"No saved note is available. Notes open in another window are not recovered.",
+                            L"Recovery", MB_OK | MB_ICONINFORMATION);
+        }
+        break;
     case Reading:
         setReading(!reading_);
         break;
@@ -613,7 +1086,26 @@ void App::command(int id) {
         InvalidateRect(GetDlgItem(window_, Pin), nullptr, TRUE);
         break;
     case Preferences:
-        settingsMenu();
+        settingsDialog();
+        break;
+    case AutoSaveSetting:
+        settings_.autoSave = !settings_.autoSave;
+        autoSaveError_ = false;
+        settings_.save();
+        if (settingsWindow_)
+            CheckDlgButton(settingsWindow_, IDC_AUTOSAVE, settings_.autoSave ? BST_CHECKED : BST_UNCHECKED);
+        if (settings_.autoSave && (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_))
+            deadline_ = GetTickCount64() + 100;
+        updateStatus();
+        break;
+    case Minimize:
+        SendMessageW(window_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+        break;
+    case Maximize:
+        SendMessageW(window_, WM_SYSCOMMAND, IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+        break;
+    case CloseWindow:
+        SendMessageW(window_, WM_CLOSE, 0, 0);
         break;
     case Find:
         showFind();
@@ -683,13 +1175,14 @@ void App::command(int id) {
         break;
     case ClearHistory:
         settings_.recent.clear();
+        historyCleared_ = true;
         settings_.save();
         MessageBoxW(window_, L"Recent files and saved reading positions have been cleared.", L"OpenNotepad",
                     MB_OK | MB_ICONINFORMATION);
         break;
     case About:
         MessageBoxW(window_,
-                    L"OpenNotepad 0.1.2\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.3\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"
@@ -705,6 +1198,7 @@ void App::command(int id) {
             if (encoding != document_.encoding) {
                 document_.encoding = encoding;
                 formatDirty_ = true;
+                deadline_ = GetTickCount64() + 900;
                 updateTitle();
             }
         } else if (id >= EndingCrLf && id <= EndingCr) {
@@ -712,6 +1206,7 @@ void App::command(int id) {
             if (ending != document_.lineEnding) {
                 document_.lineEnding = ending;
                 formatDirty_ = true;
+                deadline_ = GetTickCount64() + 900;
                 updateTitle();
             }
         }
@@ -744,7 +1239,7 @@ std::wstring App::editorText() const {
 }
 
 void App::rememberPosition() {
-    if (document_.path.empty())
+    if (document_.path.empty() || historyCleared_)
         return;
     const auto line = SendMessageW(editor_, EM_GETFIRSTVISIBLELINE, 0, 0);
     const auto position = SendMessageW(editor_, EM_LINEINDEX, static_cast<WPARAM>(line), 0);
@@ -776,10 +1271,15 @@ void App::open(const std::filesystem::path &path) {
             throw std::runtime_error("This file could not be loaded into the editor.");
         }
         document_ = std::move(next);
+        historyCleared_ = false;
         formatDirty_ = false;
+        autoSaveError_ = false;
+        saveState_.clear();
+        draft_.clear();
         SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
         SendMessageW(editor_, EM_EMPTYUNDOBUFFER, 0, 0);
         loading_ = false;
+        statsDirty_ = true;
         applyAppearance();
         const auto position = settings_.positionFor(document_.path);
         CHARRANGE selection{position, position};
@@ -794,9 +1294,45 @@ void App::open(const std::filesystem::path &path) {
     }
 }
 
+bool App::openDraft() {
+    try {
+        auto draft = draft_.recover();
+        if (!draft)
+            return false;
+        loading_ = true;
+        SendMessageW(editor_, EM_SETREADONLY, FALSE, 0);
+        const auto text = windowsNewlines(draft->text);
+        const SETTEXTEX options{ST_DEFAULT, 1200};
+        const auto loaded = SendMessageW(editor_, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&options),
+                                         reinterpret_cast<LPARAM>(text.c_str()));
+        if (!loaded && !text.empty())
+            throw std::runtime_error("The saved note could not be loaded. Its recovery file was kept.");
+        document_ = std::move(draft->document);
+        formatDirty_ = draft->formatDirty;
+        deadline_ = 0;
+        autoSaveError_ = false;
+        SendMessageW(editor_, EM_EMPTYUNDOBUFFER, 0, 0);
+        SendMessageW(editor_, EM_SETMODIFY, TRUE, 0);
+        loading_ = false;
+        statsDirty_ = true;
+        applyAppearance();
+        setReading(false);
+        updateTitle();
+        saveState_ = L"Recovered draft";
+        updateStatus();
+        return true;
+    } catch (const std::exception &error) {
+        loading_ = false;
+        draft_.release();
+        showError(error);
+        return false;
+    }
+}
+
 void App::chooseOpen() {
     if (!confirmDiscard())
         return;
+    FlagScope choosing(manualSaving_);
     std::array<wchar_t, 32768> path{};
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
@@ -810,6 +1346,13 @@ void App::chooseOpen() {
 }
 
 bool App::save(bool saveAs) {
+    if (manualSaving_)
+        return false;
+    FlagScope saving(manualSaving_);
+    return saveDocument(saveAs);
+}
+
+bool App::saveDocument(bool saveAs) {
     auto target = document_.path;
     bool overwriteExternal = false;
     if (saveAs || target.empty()) {
@@ -839,7 +1382,7 @@ bool App::save(bool saveAs) {
         if (choice == IDCANCEL)
             return false;
         if (choice == IDNO)
-            return save(true);
+            return saveDocument(true);
         overwriteExternal = true;
     }
     try {
@@ -855,6 +1398,9 @@ bool App::save(bool saveAs) {
         document_.save(target, text, overwriteExternal);
         SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
         formatDirty_ = false;
+        autoSaveError_ = false;
+        saveState_ = L"Saved";
+        draft_.clear();
         rememberPosition();
         updateTitle();
         return true;
@@ -867,27 +1413,88 @@ bool App::save(bool saveAs) {
 bool App::confirmDiscard() {
     if (!SendMessageW(editor_, EM_GETMODIFY, 0, 0) && !formatDirty_)
         return true;
-    const auto choice = MessageBoxW(window_,
-                                    L"Save your changes before continuing?\n\n"
-                                    L"Choose No to discard them, or Cancel to keep working.",
-                                    L"Unsaved changes", MB_YESNOCANCEL | MB_ICONQUESTION);
+    int choice;
+    {
+        FlagScope deciding(manualSaving_);
+        choice = MessageBoxW(window_,
+                             L"Save your changes before continuing?\n\n"
+                             L"Choose No to discard them, or Cancel to keep working.",
+                             L"Unsaved changes", MB_YESNOCANCEL | MB_ICONQUESTION);
+    }
     if (choice == IDYES)
         return save();
+    if (choice == IDNO)
+        draft_.clear();
     return choice == IDNO;
+}
+
+bool App::autoSave() {
+    if (autoSaving_ || loading_ || manualSaving_)
+        return false;
+    autoSaving_ = true;
+    try {
+        const auto text = editorText();
+        draft_.save(document_, text, formatDirty_);
+        if (document_.path.empty()) {
+            saveState_ = L"Draft saved";
+            autoSaveError_ = false;
+            autoSaving_ = false;
+            updateStatus();
+            return true;
+        }
+        if (document_.changedOnDisk()) {
+            saveState_ = L"File changed on disk — draft kept";
+            autoSaveError_ = true;
+            autoSaving_ = false;
+            updateStatus();
+            return true;
+        }
+        if (document_.mixedEndings && (text != document_.text || formatDirty_)) {
+            saveState_ = L"Draft saved — confirm line endings";
+            autoSaveError_ = true;
+            autoSaving_ = false;
+            updateStatus();
+            return true;
+        }
+        document_.save(document_.path, text);
+        draft_.clear();
+        SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
+        formatDirty_ = false;
+        autoSaveError_ = false;
+        saveState_ = L"Saved";
+        autoSaving_ = false;
+        updateTitle();
+        return true;
+    } catch (...) {
+        autoSaving_ = false;
+        autoSaveError_ = true;
+        saveState_ = L"Autosave failed. Use Save or Save as to keep your changes.";
+        updateStatus();
+        return false;
+    }
+}
+
+void App::discardDraft() {
+    draft_.clear();
+    saveState_.clear();
 }
 
 void App::newDocument() {
     if (!confirmDiscard())
         return;
     rememberPosition();
+    discardDraft();
     document_ = Document{};
     formatDirty_ = false;
+    autoSaveError_ = false;
+    saveState_.clear();
     loading_ = true;
     setReading(false);
     SetWindowTextW(editor_, L"");
     SendMessageW(editor_, EM_EMPTYUNDOBUFFER, 0, 0);
     SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
     loading_ = false;
+    statsDirty_ = true;
     applyAppearance();
     updateTitle();
     InvalidateRect(window_, nullptr, TRUE);
@@ -931,6 +1538,70 @@ LRESULT CALLBACK App::editProc(HWND window, UINT message, WPARAM wParam, LPARAM 
             app.command(static_cast<int>(selected));
         return 0;
     }
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+LRESULT CALLBACK App::buttonProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR,
+                                 DWORD_PTR data) {
+    auto &app = *reinterpret_cast<App *>(data);
+    const int id = GetDlgCtrlID(window);
+    if (message == WM_MOUSEMOVE) {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window, 0};
+        TrackMouseEvent(&tracking);
+        if (app.hovered_ != id) {
+            if (app.hovered_)
+                InvalidateRect(GetDlgItem(app.window_, app.hovered_), nullptr, FALSE);
+            app.hovered_ = id;
+            InvalidateRect(window, nullptr, FALSE);
+        }
+    } else if (message == WM_MOUSELEAVE && app.hovered_ == id) {
+        app.hovered_ = 0;
+        InvalidateRect(window, nullptr, FALSE);
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(window, buttonProc, 1);
+    }
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+LRESULT CALLBACK App::comboProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR,
+                                DWORD_PTR data) {
+    auto &app = *reinterpret_cast<App *>(data);
+    if (!app.highContrast_ && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+        PAINTSTRUCT paint{};
+        const auto dc = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(wParam);
+        RECT rect{};
+        GetClientRect(window, &rect);
+        const auto brush = CreateSolidBrush(RGB(48, 48, 48));
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+        const auto border = CreateSolidBrush(GetFocus() == window ? app.accent_ : RGB(78, 78, 78));
+        FrameRect(dc, &rect, border);
+        DeleteObject(border);
+        SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, app.foreground_);
+        RECT text = rect;
+        text.left += app.px(8);
+        text.right -= app.px(26);
+        const auto label = controlText(window);
+        DrawTextW(dc, label.c_str(), -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        const auto pen = CreatePen(PS_SOLID, std::max(1, app.px(1)), app.foreground_);
+        const auto previous = SelectObject(dc, pen);
+        const int x = rect.right - app.px(13);
+        const int y = (rect.top + rect.bottom) / 2;
+        MoveToEx(dc, x - app.px(3), y - app.px(1), nullptr);
+        LineTo(dc, x, y + app.px(2));
+        LineTo(dc, x + app.px(3), y - app.px(1));
+        SelectObject(dc, previous);
+        DeleteObject(pen);
+        if (message == WM_PAINT)
+            EndPaint(window, &paint);
+        return 0;
+    }
+    if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
+        InvalidateRect(window, nullptr, FALSE);
+    if (message == WM_NCDESTROY)
+        RemoveWindowSubclass(window, comboProc, 1);
     return DefSubclassProc(window, message, wParam, lParam);
 }
 

@@ -6,11 +6,11 @@ A native Windows text reader and editor with a dark theme and a full-window text
 
 ![OpenNotepad in reading mode](docs/images/preview.png)
 
-[Empty editor](docs/images/editor.png)
+[Empty editor](docs/images/editor.png) · [Settings](docs/images/settings.png)
 
 ## Install
 
-**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.2/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
+**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.3/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
 
 Open the installer, select Install, and launch from the Start menu. It picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
 
@@ -18,9 +18,9 @@ Targets Windows 10 and 11 on x86, x64, and ARM64 where applicable. See [tested c
 
 ## Features
 
-- Read-only reading mode and always-on-top.
+- Read-only reading mode, always-on-top, find/replace, and drag-and-drop.
+- Autosave with local draft recovery after a crash, plus protection against external edits.
 - Full-width text with adjustable font, text size, and line spacing.
-- Plain-text editing, undo/redo, find and replace, and drag-and-drop.
 - UTF-8, UTF-16, and Windows-1252 with encoding and line-ending controls.
 - Local preferences, clearable recent files, and saved reading positions. No ads, telemetry, cloud, or AI.
 
@@ -37,4 +37,4 @@ ctest --preset x64
 .\build\x64\Release\OpenNotepad.exe
 ```
 
-See [contributing](CONTRIBUTING.md) for packaging and checks. Licensed under [MIT](LICENSE). Independent project, not affiliated with Microsoft or Text view.
+See [contributing](CONTRIBUTING.md) for packaging and checks. Licensed under [MIT](LICENSE). Independent project, not affiliated with Microsoft.

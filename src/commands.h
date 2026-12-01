@@ -1,0 +1,51 @@
+#pragma once
+
+namespace onp {
+
+enum Command {
+    File = 200,
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Reading,
+    Pin,
+    Preferences,
+    Find,
+    FindNext,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Wrap,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ClearHistory,
+    FontSegoe,
+    FontGeorgia,
+    FontCambria,
+    SpacingCompact,
+    SpacingComfortable,
+    SpacingAiry,
+    EncodingUtf8,
+    EncodingUtf8Bom,
+    EncodingUtf16LE,
+    EncodingUtf16BE,
+    EncodingLegacy,
+    EndingCrLf,
+    EndingLf,
+    EndingCr,
+    About,
+    Exit,
+    AutoSaveSetting = 250,
+    RecoverDraft,
+    RecentFirst = 400,
+    Minimize = 450,
+    Maximize,
+    CloseWindow
+};
+
+} // namespace onp

@@ -1,9 +1,16 @@
 #pragma once
 #define IDI_APP 101
 #define IDD_FIND 102
+#define IDD_SETTINGS 103
 #define IDC_SEARCH 1001
 #define IDC_REPLACEMENT 1002
 #define IDC_FIND_NEXT 1003
 #define IDC_REPLACE 1004
 #define IDC_REPLACE_ALL 1005
 #define IDC_MATCH_CASE 1006
+#define IDC_FONTS 1101
+#define IDC_SIZES 1102
+#define IDC_SPACING 1103
+#define IDC_WRAP 1104
+#define IDC_AUTOSAVE 1105
+#define IDC_DONE 1106
