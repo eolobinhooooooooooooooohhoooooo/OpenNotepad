@@ -63,6 +63,29 @@ std::wstring text(HWND editor) {
     return onp::normalizeNewlines(value);
 }
 
+void checkLayout(HWND window, HWND editor) {
+    RECT client{}, bounds{}, textBounds{}, save{}, reading{}, settings{};
+    GetClientRect(window, &client);
+    GetWindowRect(editor, &bounds);
+    MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&bounds), 2);
+    const HDC dc = GetDC(window);
+    const int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(window, dc);
+    check(bounds.left == 0 && bounds.right == client.right, "Editor must fill the window width.");
+    check(bounds.top > 0 && bounds.top <= MulDiv(40, dpi, 96), "Toolbar takes too much vertical space.");
+    check(client.bottom - bounds.bottom >= 0 && client.bottom - bounds.bottom <= MulDiv(24, dpi, 96),
+          "Editor must extend to the compact status bar.");
+    SendMessageW(editor, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&textBounds));
+    check(textBounds.left <= MulDiv(6, dpi, 96) && textBounds.top <= MulDiv(6, dpi, 96),
+          "Text padding must stay minimal.");
+    GetWindowRect(GetDlgItem(window, 203), &save);
+    GetWindowRect(GetDlgItem(window, 205), &reading);
+    GetWindowRect(GetDlgItem(window, 207), &settings);
+    MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&settings), 2);
+    check(save.right <= reading.left && settings.right <= client.right,
+          "Toolbar controls overlap or extend outside the window.");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -95,6 +118,13 @@ int wmain(int argc, wchar_t **argv) {
             Sleep(50);
         }
         check(editor != nullptr, "Editor window was not created.");
+        checkLayout(search.window, editor);
+        for (const SIZE size : {SIZE{480, 320}, SIZE{960, 720}, SIZE{1440, 900}}) {
+            check(SetWindowPos(search.window, nullptr, 0, 0, size.cx, size.cy,
+                               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
+                  "Test window could not be resized.");
+            checkLayout(search.window, editor);
+        }
         check(text(editor) == original, "Opening changed the document text.");
         check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
               "Files should open in reading mode.");
@@ -106,9 +136,10 @@ int wmain(int argc, wchar_t **argv) {
         check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0, "Editing toggle did not work.");
         SendMessageW(search.window, WM_COMMAND, 222, 0);
         SendMessageW(search.window, WM_COMMAND, 226, 0);
-        SendMessageW(search.window, WM_COMMAND, 227, 0);
+        SendMessageW(search.window, WM_COMMAND, 217, 0);
         check(text(editor) == original, "Presentation controls changed text.");
         check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0, "Presentation controls marked text modified.");
+        checkLayout(search.window, editor);
         SendMessageW(search.window, WM_COMMAND, 203, 0);
         check(onp::Document::open(file).originalBytes == source.originalBytes,
               "An unchanged UI save altered encoding or newlines.");

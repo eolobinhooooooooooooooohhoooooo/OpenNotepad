@@ -44,12 +44,6 @@ enum Command {
     SpacingCompact,
     SpacingComfortable,
     SpacingAiry,
-    WidthNarrow,
-    WidthStandard,
-    WidthFull,
-    MarginSmall,
-    MarginMedium,
-    MarginLarge,
     EncodingUtf8,
     EncodingUtf8Bom,
     EncodingUtf16LE,
@@ -64,6 +58,8 @@ enum Command {
 };
 
 constexpr wchar_t windowClass[] = L"OpenNotepad.MainWindow";
+constexpr int toolbarHeight = 32;
+constexpr int statusHeight = 22;
 constexpr wchar_t fileFilter[] = L"Text "
                                  L"documents\0*.txt;*.text;*.log;*.md;*.markdown;*.csv;*.tsv;*.ini;*.cfg;*."
                                  L"conf;*.json;*.xml;*.yaml;*.yml\0"
@@ -85,8 +81,8 @@ void submenu(HMENU parent, HMENU child, const wchar_t *name) {
     AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(child), name);
 }
 
-HFONT font(int size, int dpi, int weight = FW_NORMAL) {
-    return CreateFontW(-MulDiv(size, dpi, 72), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+HFONT font(int size, int dpi) {
+    return CreateFontW(-MulDiv(size, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
@@ -100,10 +96,6 @@ App::~App() {
         DestroyAcceleratorTable(accelerators_);
     if (uiFont_)
         DeleteObject(uiFont_);
-    if (titleFont_)
-        DeleteObject(titleFont_);
-    if (brandFont_)
-        DeleteObject(brandFont_);
     if (backgroundBrush_)
         DeleteObject(backgroundBrush_);
     if (surfaceBrush_)
@@ -216,7 +208,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_GETMINMAXINFO: {
         const auto info = reinterpret_cast<MINMAXINFO *>(lParam);
-        info->ptMinTrackSize = {px(880), px(520)};
+        info->ptMinTrackSize = {px(480), px(320)};
         return 0;
     }
     case WM_DPICHANGED: {
@@ -304,13 +296,12 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
 }
 
 void App::createControls() {
-    const std::array<std::pair<int, const wchar_t *>, 7> items{{{File, L"File"},
+    const std::array<std::pair<int, const wchar_t *>, 6> items{{{File, L"File"},
                                                                 {Open, L"Open"},
                                                                 {Save, L"Save"},
-                                                                {Reading, L"Reading mode"},
+                                                                {Reading, L"Read mode"},
                                                                 {Pin, L"Pin"},
-                                                                {Preferences, L"Settings"},
-                                                                {New, L"New"}}};
+                                                                {Preferences, L"Settings"}}};
     for (const auto &item : items) {
         const HWND button = CreateWindowExW(
             0, L"BUTTON", item.second, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, window_,
@@ -335,7 +326,7 @@ void App::updateColors() {
     HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
     highContrast_ = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-    background_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(19, 22, 27);
+    background_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(26, 30, 36);
     surface_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(26, 30, 36);
     foreground_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(225, 229, 235);
     muted_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(157, 166, 181);
@@ -353,13 +344,7 @@ void App::updateColors() {
 void App::applyAppearance() {
     if (uiFont_)
         DeleteObject(uiFont_);
-    if (titleFont_)
-        DeleteObject(titleFont_);
-    if (brandFont_)
-        DeleteObject(brandFont_);
     uiFont_ = font(10, dpi_);
-    titleFont_ = font(21, dpi_, FW_SEMIBOLD);
-    brandFont_ = font(12, dpi_, FW_SEMIBOLD);
     for (const auto button : buttons_) {
         SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont_), TRUE);
     }
@@ -396,24 +381,19 @@ void App::layout() {
     const int width = client.right;
     const int height = client.bottom;
     const auto place = [&](int id, int x, int w) {
-        MoveWindow(GetDlgItem(window_, id), x, px(20), px(w), px(36), TRUE);
+        MoveWindow(GetDlgItem(window_, id), x, px(2), px(w), px(28), TRUE);
     };
-    place(File, px(200), 52);
-    place(Open, px(260), 64);
-    place(Save, px(332), 64);
-    place(Reading, width - px(336), 132);
-    place(Pin, width - px(196), 64);
-    place(Preferences, width - px(124), 100);
-    ShowWindow(GetDlgItem(window_, New), SW_HIDE);
-    const int margin = px(settings_.margin);
-    const int desired = settings_.pageWidth ? px(settings_.pageWidth) : width - margin * 2;
-    const int pageWidth = std::max(px(320), std::min(desired, width - margin * 2));
-    page_ = {(width - pageWidth) / 2, px(164), (width + pageWidth) / 2, height - px(64)};
-    MoveWindow(editor_, page_.left + px(24), page_.top + px(24), pageWidth - px(48),
-               std::max<LONG>(px(80), page_.bottom - page_.top - px(48)), TRUE);
+    place(File, px(4), 44);
+    place(Open, px(48), 52);
+    place(Save, px(100), 48);
+    place(Reading, width - px(228), 100);
+    place(Pin, width - px(124), 44);
+    place(Preferences, width - px(76), 72);
+    MoveWindow(editor_, 0, px(toolbarHeight), width, std::max(0, height - px(toolbarHeight + statusHeight)),
+               TRUE);
     RECT textRect{};
     GetClientRect(editor_, &textRect);
-    textRect.right -= px(4);
+    InflateRect(&textRect, -px(4), -px(4));
     SendMessageW(editor_, EM_SETRECTNP, 0, reinterpret_cast<LPARAM>(&textRect));
     const bool dirty = SendMessageW(editor_, EM_GETMODIFY, 0, 0) != 0;
     CHARRANGE selection{};
@@ -440,34 +420,16 @@ void App::paint() {
     GetClientRect(window_, &client);
     FillRect(dc, &client, backgroundBrush_);
     SetBkMode(dc, TRANSPARENT);
-    SelectObject(dc, brandFont_);
-    SetTextColor(dc, foreground_);
-    RECT brand{px(60), px(20), px(194), px(56)};
-    DrawTextW(dc, L"OpenNotepad", -1, &brand, DT_SINGLELINE | DT_VCENTER);
-    const auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(window_, GCLP_HICON));
-    DrawIconEx(dc, px(24), px(24), icon, px(28), px(28), 0, nullptr, DI_NORMAL);
-
-    RECT divider{px(24), px(76), client.right - px(24), px(77)};
+    RECT divider{0, px(toolbarHeight) - 1, client.right, px(toolbarHeight)};
     const HBRUSH dividerBrush = CreateSolidBrush(highContrast_ ? foreground_ : RGB(42, 48, 57));
     FillRect(dc, &divider, dividerBrush);
+    divider = {0, client.bottom - px(statusHeight), client.right, client.bottom - px(statusHeight) + 1};
+    FillRect(dc, &divider, dividerBrush);
     DeleteObject(dividerBrush);
-    SelectObject(dc, titleFont_);
-    RECT heading{page_.left, px(96), page_.right - px(110), px(134)};
-    const std::wstring name = document_.path.empty() ? L"Untitled" : document_.path.stem().wstring();
-    DrawTextW(dc, name.c_str(), -1, &heading, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     SelectObject(dc, uiFont_);
     SetTextColor(dc, muted_);
-    RECT subtitle{page_.left, px(138), page_.right, px(158)};
-    const auto description = reading_ ? L"READING  /  Read-only" : L"EDITING  /  Plain text";
-    DrawTextW(dc, description, -1, &subtitle, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    FillRect(dc, &page_, surfaceBrush_);
-    if (editor_ && GetWindowTextLengthW(editor_) == 0) {
-        RECT hint{page_.left + px(28), page_.bottom + px(12), page_.right, page_.bottom + px(32)};
-        DrawTextW(dc, L"Start typing, open a file, or drop one here.", -1, &hint,
-                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    }
-    RECT status{px(24), client.bottom - px(32), client.right - px(24), client.bottom - px(8)};
-    std::wstring left = document_.path.empty() ? L"Untitled" : document_.path.filename().wstring();
+    RECT status{px(8), client.bottom - px(statusHeight), client.right - px(8), client.bottom};
+    std::wstring left = reading_ ? L"Read-only" : L"Editing";
     if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_)
         left += L"  •  Unsaved";
     DrawTextW(dc, left.c_str(), -1, &status, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -490,28 +452,26 @@ void App::drawButton(const DRAWITEMSTRUCT &item) {
     FillRect(item.hDC, &item.rcItem, backgroundBrush_);
     const bool active = (item.CtlID == Reading && reading_) || (item.CtlID == Pin && pinned_);
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
-    const COLORREF fill = highContrast_ ? GetSysColor(active ? COLOR_HIGHLIGHT : COLOR_BTNFACE)
-                          : active      ? RGB(69, 55, 36)
-                          : pressed     ? RGB(51, 58, 68)
-                                        : RGB(31, 36, 43);
-    const HBRUSH brush = CreateSolidBrush(fill);
-    const HPEN pen = CreatePen(PS_SOLID, 1, fill);
-    const auto oldBrush = SelectObject(item.hDC, brush);
-    const auto oldPen = SelectObject(item.hDC, pen);
-    RoundRect(item.hDC, item.rcItem.left, item.rcItem.top, item.rcItem.right, item.rcItem.bottom, px(10),
-              px(10));
-    SelectObject(item.hDC, oldBrush);
-    SelectObject(item.hDC, oldPen);
-    DeleteObject(brush);
-    DeleteObject(pen);
+    if (pressed || (highContrast_ && active)) {
+        const HBRUSH brush = CreateSolidBrush(highContrast_ ? GetSysColor(COLOR_HIGHLIGHT) : RGB(43, 48, 56));
+        FillRect(item.hDC, &item.rcItem, brush);
+        DeleteObject(brush);
+    }
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, highContrast_ ? GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT)
-                           : active      ? accent_
-                                         : foreground_);
+    SetTextColor(item.hDC, highContrast_
+                               ? GetSysColor(active || pressed ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
+                           : active ? accent_
+                                    : foreground_);
     SelectObject(item.hDC, uiFont_);
     auto text = controlText(item.hwndItem);
     RECT rect = item.rcItem;
     DrawTextW(item.hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    if (active && !highContrast_) {
+        RECT underline{rect.left + px(8), rect.bottom - px(2), rect.right - px(8), rect.bottom};
+        const HBRUSH brush = CreateSolidBrush(accent_);
+        FillRect(item.hDC, &underline, brush);
+        DeleteObject(brush);
+    }
     if (item.itemState & ODS_FOCUS) {
         InflateRect(&rect, -px(4), -px(4));
         DrawFocusRect(item.hDC, &rect);
@@ -530,14 +490,14 @@ void App::updateTitle() {
 void App::updateStatus() {
     RECT client{};
     GetClientRect(window_, &client);
-    RECT status{0, client.bottom - px(60), client.right, client.bottom};
+    RECT status{0, client.bottom - px(statusHeight), client.right, client.bottom};
     InvalidateRect(window_, &status, FALSE);
 }
 
 void App::setReading(bool value) {
     reading_ = value;
     SendMessageW(editor_, EM_SETREADONLY, reading_, 0);
-    SetWindowTextW(GetDlgItem(window_, Reading), reading_ ? L"Edit text" : L"Reading mode");
+    SetWindowTextW(GetDlgItem(window_, Reading), reading_ ? L"Edit text" : L"Read mode");
     if (findDialog_) {
         EnableWindow(GetDlgItem(findDialog_, IDC_REPLACE), !reading_);
         EnableWindow(GetDlgItem(findDialog_, IDC_REPLACE_ALL), !reading_);
@@ -593,23 +553,13 @@ void App::settingsMenu() {
     HMENU size = CreatePopupMenu();
     menuItem(size, ZoomIn, L"Increase\tCtrl++");
     menuItem(size, ZoomOut, L"Decrease\tCtrl+-");
-    menuItem(size, ZoomReset, L"Reset to 17 pt\tCtrl+0");
+    menuItem(size, ZoomReset, L"Reset to 12 pt\tCtrl+0");
     submenu(menu, size, L"Text size");
     HMENU spacing = CreatePopupMenu();
     menuItem(spacing, SpacingCompact, L"Compact", settings_.lineHeight == 120);
     menuItem(spacing, SpacingComfortable, L"Comfortable", settings_.lineHeight == 150);
     menuItem(spacing, SpacingAiry, L"Airy", settings_.lineHeight == 180);
     submenu(menu, spacing, L"Line spacing");
-    HMENU width = CreatePopupMenu();
-    menuItem(width, WidthNarrow, L"Narrow", settings_.pageWidth == 640);
-    menuItem(width, WidthStandard, L"Standard", settings_.pageWidth == 860);
-    menuItem(width, WidthFull, L"Full width", settings_.pageWidth == 0);
-    submenu(menu, width, L"Reading width");
-    HMENU margin = CreatePopupMenu();
-    menuItem(margin, MarginSmall, L"Small", settings_.margin == 24);
-    menuItem(margin, MarginMedium, L"Medium", settings_.margin == 48);
-    menuItem(margin, MarginLarge, L"Large", settings_.margin == 80);
-    submenu(menu, margin, L"Page margins");
     menuItem(menu, Wrap, L"Word wrap", settings_.wrap);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     HMENU encoding = CreatePopupMenu();
@@ -704,7 +654,7 @@ void App::command(int id) {
         zoom(-1);
         break;
     case ZoomReset:
-        settings_.fontSize = 17;
+        settings_.fontSize = Settings::defaultFontSize;
         applyAppearance();
         break;
     case FontSegoe:
@@ -731,30 +681,6 @@ void App::command(int id) {
         settings_.lineHeight = 180;
         applyAppearance();
         break;
-    case WidthNarrow:
-        settings_.pageWidth = 640;
-        layout();
-        break;
-    case WidthStandard:
-        settings_.pageWidth = 860;
-        layout();
-        break;
-    case WidthFull:
-        settings_.pageWidth = 0;
-        layout();
-        break;
-    case MarginSmall:
-        settings_.margin = 24;
-        layout();
-        break;
-    case MarginMedium:
-        settings_.margin = 48;
-        layout();
-        break;
-    case MarginLarge:
-        settings_.margin = 80;
-        layout();
-        break;
     case ClearHistory:
         settings_.recent.clear();
         settings_.save();
@@ -763,7 +689,7 @@ void App::command(int id) {
         break;
     case About:
         MessageBoxW(window_,
-                    L"OpenNotepad 0.1.1\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.2\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"

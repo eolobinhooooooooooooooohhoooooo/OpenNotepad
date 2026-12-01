@@ -138,6 +138,8 @@ void files(const std::filesystem::path &folder) {
 
 void history() {
     onp::Settings settings;
+    check(settings.fontSize == 12, "Default text size should stay compact.");
+    check(settings.lineHeight == 120, "Default line spacing should stay compact.");
     for (int i = 0; i < 12; ++i) {
         settings.remember(L"C:\\sample\\" + std::to_wstring(i) + L".txt", i * 10);
     }

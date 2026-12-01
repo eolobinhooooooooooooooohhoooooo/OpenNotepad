@@ -12,11 +12,10 @@ struct RecentFile {
 };
 
 struct Settings {
+    static constexpr int defaultFontSize = 12;
     std::wstring font = L"Segoe UI";
-    int fontSize = 17;
-    int lineHeight = 150;
-    int pageWidth = 860;
-    int margin = 48;
+    int fontSize = defaultFontSize;
+    int lineHeight = 120;
     bool wrap = true;
     int windowWidth = 1100;
     int windowHeight = 780;

@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 99 file/history checks and 21 UI checks passed; install, reinstall, and uninstall passed |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 120 automated checks passed |
+| Windows 11, build 26300 | x64 | 101 file/history checks and 49 UI checks passed; install, reinstall, and uninstall tested |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 150 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Native binary cross-built successfully; hardware runtime testing pending |
 

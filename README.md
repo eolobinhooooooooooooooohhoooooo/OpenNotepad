@@ -2,13 +2,15 @@
 
 <img src="resources/app.png" alt="OpenNotepad icon" width="64">
 
-A minimal, native Windows text reader and editor. Dark by default, built for everyday notes and comfortable reading—not programming.
+A native Windows text reader and editor with a dark theme and a full-window text area.
 
 ![OpenNotepad in reading mode](docs/images/preview.png)
 
+[Empty editor](docs/images/editor.png)
+
 ## Install
 
-**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.1/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
+**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.2/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
 
 Open the installer, select Install, and launch from the Start menu. It picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
 
@@ -17,7 +19,7 @@ Targets Windows 10 and 11 on x86, x64, and ARM64 where applicable. See [tested c
 ## Features
 
 - Read-only reading mode and always-on-top.
-- Adjustable font, text size, line spacing, margins, and reading width.
+- Full-width text with adjustable font, text size, and line spacing.
 - Plain-text editing, undo/redo, find and replace, and drag-and-drop.
 - UTF-8, UTF-16, and Windows-1252 with encoding and line-ending controls.
 - Local preferences, clearable recent files, and saved reading positions. No ads, telemetry, cloud, or AI.

@@ -56,8 +56,6 @@ class App {
     HWND findDialog_ = nullptr;
     HMODULE richEdit_ = nullptr;
     HFONT uiFont_ = nullptr;
-    HFONT titleFont_ = nullptr;
-    HFONT brandFont_ = nullptr;
     HBRUSH backgroundBrush_ = nullptr;
     HBRUSH surfaceBrush_ = nullptr;
     HACCEL accelerators_ = nullptr;
@@ -70,8 +68,7 @@ class App {
     bool formatDirty_ = false;
     bool highContrast_ = false;
     int dpi_ = 96;
-    RECT page_{};
-    COLORREF background_ = RGB(19, 22, 27);
+    COLORREF background_ = RGB(26, 30, 36);
     COLORREF surface_ = RGB(26, 30, 36);
     COLORREF foreground_ = RGB(225, 229, 235);
     COLORREF muted_ = RGB(157, 166, 181);

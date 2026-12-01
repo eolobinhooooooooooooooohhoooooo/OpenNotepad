@@ -44,13 +44,17 @@ Settings Settings::load() {
     if (settings.font != L"Segoe UI" && settings.font != L"Georgia" && settings.font != L"Cambria") {
         settings.font = L"Segoe UI";
     }
-    settings.fontSize = number(file, L"FontSize", 17, 10, 48);
-    settings.lineHeight = number(file, L"LineHeight", 150, 100, 200);
-    settings.pageWidth = number(file, L"PageWidth", 860, 0, 1400);
-    settings.margin = number(file, L"Margin", 48, 16, 100);
+    settings.fontSize = number(file, L"FontSize", settings.fontSize, 10, 48);
+    settings.lineHeight = number(file, L"LineHeight", settings.lineHeight, 100, 200);
+    if (!value(file, L"Appearance", L"PageWidth").empty()) {
+        if (settings.fontSize == 17)
+            settings.fontSize = Settings::defaultFontSize;
+        if (settings.lineHeight == 150)
+            settings.lineHeight = 120;
+    }
     settings.wrap = number(file, L"Wrap", 1, 0, 1) != 0;
-    settings.windowWidth = number(file, L"WindowWidth", 1100, 640, 2400);
-    settings.windowHeight = number(file, L"WindowHeight", 780, 480, 1800);
+    settings.windowWidth = number(file, L"WindowWidth", 1100, 480, 2400);
+    settings.windowHeight = number(file, L"WindowHeight", 780, 320, 1800);
     for (int i = 0; i < 8; ++i) {
         const auto key = std::to_wstring(i);
         const auto path = value(file, L"Recent", key.c_str());
@@ -94,8 +98,8 @@ bool Settings::save() const {
     ok = WritePrivateProfileStringW(L"Appearance", L"Font", font.c_str(), file.c_str()) && ok;
     write(L"FontSize", fontSize);
     write(L"LineHeight", lineHeight);
-    write(L"PageWidth", pageWidth);
-    write(L"Margin", margin);
+    ok = WritePrivateProfileStringW(L"Appearance", L"PageWidth", nullptr, file.c_str()) && ok;
+    ok = WritePrivateProfileStringW(L"Appearance", L"Margin", nullptr, file.c_str()) && ok;
     write(L"Wrap", wrap ? 1 : 0);
     write(L"WindowWidth", windowWidth);
     write(L"WindowHeight", windowHeight);
