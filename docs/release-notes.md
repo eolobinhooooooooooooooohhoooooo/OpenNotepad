@@ -1,4 +1,4 @@
-## OpenNotepad 0.1.0
+## OpenNotepad 0.1.1
 
 First public preview of a minimal, native Windows text reader and editor.
 

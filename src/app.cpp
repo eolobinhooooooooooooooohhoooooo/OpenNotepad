@@ -763,7 +763,7 @@ void App::command(int id) {
         break;
     case About:
         MessageBoxW(window_,
-                    L"OpenNotepad 0.1.0\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.1\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"

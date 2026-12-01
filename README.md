@@ -8,7 +8,7 @@ A minimal, native Windows text reader and editor. Dark by default, built for eve
 
 ## Install
 
-**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.0/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
+**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.1/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
 
 Open the installer, select Install, and launch from the Start menu. It picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
 

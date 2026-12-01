@@ -1,7 +1,7 @@
 param([switch]$Staged)
 $ErrorActionPreference = 'Stop'
 
-$arguments = if ($Staged) { @('diff', '--cached', '--name-only', '--diff-filter=ACMR') } else { @('ls-files') }
+[string[]]$arguments = if ($Staged) { @('diff', '--cached', '--name-only', '--diff-filter=ACMR') } else { @('ls-files') }
 $files = @(& git -c core.quotepath=false @arguments)
 if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'No Git files available to audit.' }
 
