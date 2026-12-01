@@ -1,0 +1,9 @@
+#pragma once
+#define IDI_APP 101
+#define IDD_FIND 102
+#define IDC_SEARCH 1001
+#define IDC_REPLACEMENT 1002
+#define IDC_FIND_NEXT 1003
+#define IDC_REPLACE 1004
+#define IDC_REPLACE_ALL 1005
+#define IDC_MATCH_CASE 1006

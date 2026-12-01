@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.24)
+project(OpenNotepad VERSION 0.1.0 LANGUAGES CXX RC)
+
+if(NOT WIN32 OR NOT MSVC)
+    message(FATAL_ERROR "OpenNotepad requires Windows and MSVC.")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+add_compile_options(/W4 /WX /permissive- /utf-8 /EHsc)
+
+add_library(document STATIC src/document.cpp src/settings.cpp)
+target_include_directories(document PUBLIC src)
+target_link_libraries(document PUBLIC shlwapi shell32 ole32)
+
+add_executable(OpenNotepad WIN32 src/main.cpp src/app.cpp resources/app.rc)
+target_link_libraries(OpenNotepad PRIVATE document comctl32 comdlg32 dwmapi uxtheme gdi32 user32)
+target_include_directories(OpenNotepad PRIVATE resources)
+target_link_options(OpenNotepad PRIVATE /MANIFEST:NO /DYNAMICBASE /NXCOMPAT)
+set_target_properties(OpenNotepad PROPERTIES VS_DPI_AWARE "PerMonitor")
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(document_tests tests/document_tests.cpp)
+    target_link_libraries(document_tests PRIVATE document)
+    add_test(NAME document_tests COMMAND document_tests)
+    add_executable(ui_tests tests/ui_tests.cpp)
+    target_link_libraries(ui_tests PRIVATE document user32)
+    add_test(NAME ui_tests COMMAND ui_tests $<TARGET_FILE:OpenNotepad>)
+    set_tests_properties(ui_tests PROPERTIES TIMEOUT 30)
+endif()

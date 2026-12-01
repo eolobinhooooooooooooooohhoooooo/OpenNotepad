@@ -1,0 +1,6 @@
+BasedOnStyle: Microsoft
+ColumnLimit: 110
+IndentWidth: 4
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Empty
+SortIncludes: CaseSensitive

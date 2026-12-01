@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        arch: [x86, x64, arm64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/audit-repository.ps1
+      - run: cmake --preset ${{ matrix.arch }}
+      - run: cmake --build --preset ${{ matrix.arch }} --parallel
+      - if: matrix.arch != 'arm64'
+        run: ctest --preset ${{ matrix.arch }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: binary-${{ matrix.arch }}
+          path: build/${{ matrix.arch }}/Release/OpenNotepad.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: binary-*
+          path: artifacts
+      - name: Check version and prepare installer payload
+        shell: pwsh
+        run: |
+          $source = Get-Content CMakeLists.txt -Raw
+          if ($source -notmatch 'project\(OpenNotepad VERSION ([0-9.]+)') { throw 'Missing project version.' }
+          $version = $Matches[1]
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag does not match the CMake version.' }
+          foreach ($arch in @('x86', 'x64', 'arm64')) {
+            New-Item -ItemType Directory -Force "build/$arch/Release" | Out-Null
+            Copy-Item "artifacts/binary-$arch/OpenNotepad.exe" "build/$arch/Release/"
+          }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Compile offline installer
+        shell: pwsh
+        run: |
+          $compiler = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$compiler) { throw 'Inno Setup 6 is not installed on this runner.' }
+          & $compiler "/DAppVersion=$env:APP_VERSION" packaging/installer.iss
+          if ($LASTEXITCODE) { throw 'Installer compilation failed.' }
+      - name: Test install, reinstall, and uninstall
+        shell: pwsh
+        run: ./scripts/test-installer.ps1
+      - name: Package portable builds and checksums
+        shell: pwsh
+        run: |
+          foreach ($arch in @('x86', 'x64', 'arm64')) {
+            Compress-Archive -Path "build/$arch/Release/OpenNotepad.exe", LICENSE -DestinationPath "dist/OpenNotepad-$arch.zip"
+          }
+          $checksums = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $checksums | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" dist/* --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --title "OpenNotepad $env:APP_VERSION" --notes-file docs/release-notes.md
+          if ($LASTEXITCODE) { throw 'Release publication failed.' }
