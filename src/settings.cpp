@@ -110,9 +110,11 @@ std::vector<FileAssociation> Settings::fileAssociations() {
             SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, association.extension, nullptr,
                                         progId.data(), &size)) &&
             progId[0];
-        if (configured)
+        if (configured) {
+            association.currentProgId = progId.data();
             association.isDefault = _wcsicmp(progId.data(), L"OpenNotepad.Text") == 0 ||
                                     _wcsicmp(progId.data(), L"Applications\\OpenNotepad.exe") == 0;
+        }
         std::array<wchar_t, 512> name{};
         size = static_cast<DWORD>(name.size());
         if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, association.extension, nullptr,

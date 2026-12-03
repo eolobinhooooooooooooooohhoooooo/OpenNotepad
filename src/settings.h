@@ -23,6 +23,7 @@ struct FileAssociation {
     const wchar_t *description;
     AssociationAdvice advice;
     std::wstring currentApp;
+    std::wstring currentProgId;
     bool isDefault = false;
 };
 

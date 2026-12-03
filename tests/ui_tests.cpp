@@ -570,8 +570,9 @@ void defaultsGuide(const std::wstring &executable) {
           "Reviewing default apps changed or discarded pending document text.");
     const auto after = onp::Settings::fileAssociations();
     check(after.size() == before.size(), "The guide changed the supported association catalog.");
+    // Friendly labels may resolve lazily; the ProgID identifies the effective Windows association.
     for (size_t i = 0; i < before.size(); ++i)
-        check(before[i].isDefault == after[i].isDefault && before[i].currentApp == after[i].currentApp,
+        check(before[i].isDefault == after[i].isDefault && before[i].currentProgId == after[i].currentProgId,
               "Reviewing the guide changed a Windows default without user confirmation.");
 }
 
@@ -1012,12 +1013,11 @@ int wmain(int argc, wchar_t **argv) {
                   acknowledgement = GetDlgItem(historyPrompt, IDOK);
                   if (!acknowledgement)
                       acknowledgement = GetDlgItem(historyPrompt, IDCANCEL);
-                  return historyPrompt && acknowledgement;
+                  return historyPrompt && acknowledgement && IsWindowEnabled(acknowledgement);
               }),
               "History confirmation did not open.");
-        PostMessageW(historyPrompt, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(acknowledgement), BN_CLICKED),
-                     reinterpret_cast<LPARAM>(acknowledgement));
-        check(waitFor([&] { return !IsWindow(historyPrompt); }), "History confirmation did not close.");
+        PostMessageW(acknowledgement, BM_CLICK, 0, 0);
+        check(waitFor([&] { return !IsWindow(historyPrompt); }, 10000), "History confirmation did not close.");
         SendMessageW(window, WM_CLOSE, 0, 0);
         check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
               "The history test window did not close.");

@@ -21,7 +21,7 @@ A compact title bar with action icons, a centered document title and window cont
 - Preferences are replaced atomically. A failed write keeps the previous settings and is reported instead of being silently ignored.
 - First launch offers Windows Default Apps without forcing file associations. Start includes a searchable OpenNotepad (Notepad) shortcut.
 - File > Default apps now opens an assisted guide with five recommended text formats, effective Windows defaults, optional configuration formats, and a direct Windows Settings button. CSV/TSV remain spreadsheet recommendations; link protocols are excluded. Windows confirmation is still required, with no unsupported bulk-association changes.
-- The Open cancellation regression test waits for the native Cancel button and invokes its click notification instead of sending an incomplete dialog command.
+- Native dialog tests wait for enabled buttons and invoke their click notifications. Association checks compare the effective Windows ProgID rather than lazily resolved display names.
 - The default-app offer is skipped when OpenNotepad is already selected for a supported format. Older windows cannot reset its saved dismissal when updating preferences.
 - Pull requests and releases use the same build and installer validation, including version, architecture, payload hash, startup, and uninstall checks.
 - Plain-text files with UTF-8, UTF-16, and explicit Windows-1252 support.
