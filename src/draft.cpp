@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <utility>
 
 namespace onp {
 namespace {
@@ -168,6 +169,12 @@ void DraftStore::release() {
         CloseHandle(lock_);
     lock_ = INVALID_HANDLE_VALUE;
     path_.clear();
+}
+
+void DraftStore::swap(DraftStore &other) noexcept {
+    folder_.swap(other.folder_);
+    path_.swap(other.path_);
+    std::swap(lock_, other.lock_);
 }
 
 bool DraftStore::claim(const std::filesystem::path &path) {

@@ -3,9 +3,12 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <thread>
 
 namespace {
 
@@ -121,6 +124,17 @@ void files(const std::filesystem::path &folder) {
     check(!Document::open(mixedPath).mixedEndings, "Edited mixed endings should normalize explicitly.");
 
     auto protectedFile = Document::open(path);
+    const auto preserved = protectedFile.originalBytes;
+    rejects([&] { protectedFile.save(path, L"Unsupported \x1B control"); },
+            "Unsupported controls must fail before replacing a file.");
+    check(Document::open(path).originalBytes == preserved, "Rejected controls replaced the original file.");
+    rejects([&] { protectedFile.save(path, std::wstring(L"a\0b", 3)); },
+            "Embedded NUL must not replace a readable document.");
+    check(Document::open(path).originalBytes == preserved, "Rejected NUL changed the original file.");
+    const auto rejectedPath = folder / L"rejected.txt";
+    rejects([&] { Document{}.save(rejectedPath, L"Unsupported \x1B control"); },
+            "Unsupported controls must not create an unreadable document.");
+    check(!std::filesystem::exists(rejectedPath), "A rejected save created a new file.");
     SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY);
     rejects([&] { protectedFile.save(path, L"Should fail"); }, "Read-only save should fail.");
     SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -152,6 +166,247 @@ void history() {
     check(settings.recent.size() == 8, "Untitled documents should not enter history.");
 }
 
+struct FontReference {
+    const std::vector<std::wstring> &offered;
+    size_t records = 0;
+    size_t missing = 0;
+    std::wstring extra;
+};
+
+int CALLBACK checkNativeFont(const LOGFONTW *font, const TEXTMETRICW *, DWORD, LPARAM data) {
+    if (!font->lfFaceName[0] || font->lfFaceName[0] == L'@')
+        return 1;
+    auto &reference = *reinterpret_cast<FontReference *>(data);
+    ++reference.records;
+    if (std::none_of(reference.offered.begin(), reference.offered.end(),
+                     [&](const auto &name) { return _wcsicmp(name.c_str(), font->lfFaceName) == 0; }))
+        ++reference.missing;
+    if (reference.extra.empty() && _wcsicmp(font->lfFaceName, L"Segoe UI") != 0 &&
+        _wcsicmp(font->lfFaceName, L"Georgia") != 0 && _wcsicmp(font->lfFaceName, L"Cambria") != 0)
+        reference.extra = font->lfFaceName;
+    return 1;
+}
+
+void installedFonts(const std::filesystem::path &folder) {
+    const auto fonts = onp::Settings::fontNames();
+    check(!fonts.empty(), "The system font list is empty.");
+    check(std::is_sorted(
+              fonts.begin(), fonts.end(),
+              [](const auto &left, const auto &right) { return _wcsicmp(left.c_str(), right.c_str()) < 0; }),
+          "Installed font families are not alphabetized.");
+    check(std::adjacent_find(fonts.begin(), fonts.end(),
+                             [](const auto &left, const auto &right) {
+                                 return _wcsicmp(left.c_str(), right.c_str()) == 0;
+                             }) == fonts.end(),
+          "Installed font families contain duplicate entries.");
+    FontReference reference{fonts};
+    LOGFONTW query{};
+    query.lfCharSet = DEFAULT_CHARSET;
+    const auto dc = GetDC(nullptr);
+    check(dc != nullptr, "Could not enumerate the Windows font reference.");
+    EnumFontFamiliesExW(dc, &query, checkNativeFont, reinterpret_cast<LPARAM>(&reference), 0);
+    ReleaseDC(nullptr, dc);
+    check(reference.records > 0 && reference.missing == 0,
+          "The font picker omits a font family reported by Windows.");
+    const auto data = folder / L"font-preferences";
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", data.c_str());
+    onp::Settings settings;
+    settings.font = reference.extra.empty() ? fonts.front() : reference.extra;
+    check(settings.save(), "An installed nonpreset font could not be saved.");
+    check(onp::Settings::load().font == settings.font,
+          "An installed font reverted to a preset after reopening.");
+    settings.font = L"OpenNotepad Missing Font";
+    check(settings.save(), "The unavailable-font fixture could not be saved.");
+    check(onp::Settings::load().font == L"Segoe UI", "An unavailable font did not fall back safely.");
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr);
+    std::cout << fonts.size() << " installed font families verified against Windows.\n";
+}
+
+void preferences(const std::filesystem::path &folder) {
+    const auto data = folder / L"preferences";
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", data.c_str());
+    onp::Settings settings;
+    settings.remember(folder / L"notes café 漢字.txt", 42);
+    check(settings.save(), "Preferences did not save.");
+    auto loaded = onp::Settings::load();
+    auto olderWindow = loaded;
+    check(loaded.recent.size() == 1 && loaded.recent[0].path == settings.recent[0].path,
+          "Unicode history did not round-trip.");
+    check(loaded.recent[0].position == 42, "Reading position did not round-trip.");
+    const auto file = data / L"settings.ini";
+    const auto original = onp::Document::open(file).originalBytes;
+    const HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(lock != INVALID_HANDLE_VALUE, "Could not lock preferences fixture.");
+    settings.fontSize = 24;
+    settings.autoSave = false;
+    settings.defaultPromptShown = true;
+    settings.recent.clear();
+    const bool savedWhileLocked = settings.save();
+    CloseHandle(lock);
+    check(!savedWhileLocked, "A blocked preference replacement must report failure.");
+    check(onp::Document::open(file).originalBytes == original,
+          "A failed preference save partially changed existing settings.");
+    loaded = onp::Settings::load();
+    check(loaded.recent.size() == 1 && loaded.fontSize == 12, "A failed save lost preferences or history.");
+    check(settings.save(), "Preferences did not save after the lock was released.");
+    loaded = onp::Settings::load();
+    check(loaded.recent.empty() && loaded.fontSize == 24 && !loaded.autoSave && loaded.defaultPromptShown,
+          "The complete preference transaction did not become visible.");
+    olderWindow.fontSize = 18;
+    check(olderWindow.save(), "An older window could not save its preferences.");
+    check(onp::Settings::load().defaultPromptShown,
+          "An older window reset the persisted first-launch default-app decision.");
+    check(onp::Settings::load().fontSize == 18,
+          "Preserving the first-launch decision prevented other preference updates.");
+    std::atomic<int> failures{0};
+    std::vector<std::thread> writers;
+    for (int index = 0; index < 4; ++index) {
+        writers.emplace_back([&, index] {
+            auto snapshot = olderWindow;
+            snapshot.fontSize = 10 + index;
+            for (int pass = 0; pass < 8; ++pass)
+                if (!snapshot.save())
+                    ++failures;
+        });
+    }
+    for (auto &writer : writers)
+        writer.join();
+    check(failures == 0, "Concurrent preference writers failed to serialize.");
+    loaded = onp::Settings::load();
+    check(loaded.defaultPromptShown, "Concurrent stale windows reset the first-launch decision.");
+    check(loaded.fontSize >= 10 && loaded.fontSize <= 13,
+          "Concurrent preference writes did not leave a complete settings snapshot.");
+    for (const auto &entry : std::filesystem::directory_iterator(data))
+        check(entry.path().extension() != L".tmp", "A preference save leaked a temporary file.");
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr);
+}
+
+void multiWindowPreferences(const std::filesystem::path &folder) {
+    const auto data = folder / L"multi-window-preferences";
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", data.c_str());
+    onp::Settings initial;
+    initial.remember(folder / L"old.txt", 10);
+    check(initial.save(), "Multi-window preferences fixture could not be saved.");
+    auto first = onp::Settings::load();
+    auto second = onp::Settings::load();
+    first.fontSize = 24;
+    first.autoSave = false;
+    check(first.save(), "The first window's preference changes failed.");
+    second.lineHeight = 180;
+    check(second.save(), "The second window's preference changes failed.");
+    auto latest = onp::Settings::load();
+    check(latest.fontSize == 24 && !latest.autoSave && latest.lineHeight == 180,
+          "An old window overwrote unrelated preferences from another window.");
+    check(second.fontSize == 24 && !second.autoSave,
+          "A successful save did not refresh the window's preference baseline.");
+    first.fontSize = 30;
+    second.fontSize = 32;
+    check(first.save() && second.save(), "Conflicting preference updates failed.");
+    check(onp::Settings::load().fontSize == 32,
+          "An explicit newer update did not win a same-preference conflict.");
+    first.clearHistory();
+    check(first.save(), "Clearing recent history failed.");
+    second.remember(folder / L"old.txt", 99);
+    check(second.save(), "An older window could not save after another window cleared history.");
+    check(onp::Settings::load().recent.empty() && second.recent.empty(),
+          "A stale close-time reading position restored explicitly cleared history.");
+    second.remember(folder / L"new.txt", 20);
+    check(second.save(), "New history could not be saved after refreshing a cleared history.");
+    latest = onp::Settings::load();
+    check(latest.recent.size() == 1 && latest.positionFor(folder / L"new.txt") == 20,
+          "A history clear prevented later intentional history updates.");
+
+    first = onp::Settings::load();
+    second = onp::Settings::load();
+    first.remember(folder / L"first.txt", 30);
+    second.remember(folder / L"second.txt", 40);
+    check(first.save() && second.save(), "Independent recent-file updates failed.");
+    latest = onp::Settings::load();
+    check(latest.recent.size() == 3 && latest.positionFor(folder / L"first.txt") == 30 &&
+              latest.positionFor(folder / L"second.txt") == 40,
+          "One window lost another window's independent recent-file update.");
+
+    first = onp::Settings::load();
+    second = onp::Settings::load();
+    first.clearHistory();
+    check(first.save(), "The first history clear failed.");
+    second.clearHistory();
+    second.remember(folder / L"after-clear.txt", 50);
+    check(second.save(), "An explicit clear followed by opening a file failed.");
+    latest = onp::Settings::load();
+    check(latest.recent.size() == 1 && latest.positionFor(folder / L"after-clear.txt") == 50,
+          "Clearing history removed a file intentionally remembered afterward.");
+
+    first = onp::Settings::load();
+    first.clearHistory();
+    const auto file = data / L"settings.ini";
+    const HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(lock != INVALID_HANDLE_VALUE, "Could not lock the multi-window settings fixture.");
+    const bool saved = first.save();
+    CloseHandle(lock);
+    check(!saved, "A blocked history clear incorrectly reported success.");
+    check(onp::Settings::load().recent.size() == 1, "A failed history clear changed existing history.");
+    check(first.save() && onp::Settings::load().recent.empty(),
+          "A failed history clear was not retained for retry.");
+
+    first = onp::Settings::load();
+    second = onp::Settings::load();
+    second.remember(folder / L"stale.txt", 60);
+    first.clearHistory();
+    check(first.save() && second.save(), "Clearing an already-empty history failed.");
+    check(onp::Settings::load().recent.empty(),
+          "Clearing an empty history did not invalidate another window's stale history.");
+
+    first = onp::Settings::load();
+    second = onp::Settings::load();
+    for (int i = 0; i < 8; ++i)
+        first.remember(folder / (L"first-" + std::to_wstring(i) + L".txt"), i);
+    for (int i = 0; i < 8; ++i)
+        second.remember(folder / (L"second-" + std::to_wstring(i) + L".txt"), i);
+    check(first.save() && second.save(), "Merging full recent-file lists failed.");
+    latest = onp::Settings::load();
+    check(latest.recent.size() == 8 && latest.recent.front().path == folder / L"second-7.txt",
+          "Merged recent-file lists exceeded their limit or lost their most recent file.");
+    SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr);
+}
+
+void concurrentReaders(const std::filesystem::path &folder) {
+    const auto path = folder / L"concurrent.txt";
+    onp::Document document;
+    document.save(path, L"Snapshot");
+    std::atomic<bool> running{true};
+    std::atomic<int> reads{0};
+    std::atomic<int> invalid{0};
+    std::thread reader([&] {
+        while (running) {
+            try {
+                const auto snapshot = onp::Document::open(path);
+                if (snapshot.text.find(L"Snapshot") != 0)
+                    ++invalid;
+                ++reads;
+            } catch (const std::exception &) {
+            }
+        }
+    });
+    Sleep(10);
+    int failures = 0;
+    for (int i = 0; i < 100; ++i) {
+        try {
+            document.save(path, L"Snapshot " + std::to_wstring(i));
+        } catch (const std::exception &) {
+            ++failures;
+        }
+    }
+    running = false;
+    reader.join();
+    check(reads > 0, "Concurrent reader did not exercise the file.");
+    check(failures == 0, "A document reader blocked atomic saving.");
+    check(invalid == 0, "A concurrent reader observed a partial file.");
+    check(onp::Document::open(path).text == L"Snapshot 99", "Concurrent saving lost the final text.");
+}
+
 } // namespace
 
 int main() {
@@ -160,6 +415,10 @@ int main() {
         encodings();
         files(sandbox.path);
         history();
+        installedFonts(sandbox.path);
+        preferences(sandbox.path);
+        multiWindowPreferences(sandbox.path);
+        concurrentReaders(sandbox.path);
         std::cout << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception &error) {

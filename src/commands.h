@@ -42,6 +42,7 @@ enum Command {
     Exit,
     AutoSaveSetting = 250,
     RecoverDraft,
+    DefaultApps,
     RecentFirst = 400,
     Minimize = 450,
     Maximize,

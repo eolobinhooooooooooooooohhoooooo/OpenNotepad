@@ -1,8 +1,10 @@
 #include "commands.h"
 #include "document.h"
+#include "draft.h"
 #include "resource.h"
 #include "settings.h"
 
+#include <dwmapi.h>
 #include <richedit.h>
 #include <windows.h>
 
@@ -41,7 +43,7 @@ struct TestProcess {
             process = {};
         }
     }
-    void start(const std::wstring &executable, const std::filesystem::path &file = {}) {
+    void start(const std::wstring &executable, const std::filesystem::path &file = {}, bool visible = false) {
         SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", data.c_str());
         auto command = L"\"" + executable + L"\"";
         if (!file.empty())
@@ -49,7 +51,7 @@ struct TestProcess {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         startup.dwFlags = STARTF_USESHOWWINDOW;
-        startup.wShowWindow = SW_HIDE;
+        startup.wShowWindow = visible ? SW_SHOWNORMAL : SW_HIDE;
         check(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
                              &process) != FALSE,
               "Application did not start.");
@@ -57,6 +59,7 @@ struct TestProcess {
     }
     ~TestProcess() {
         crash();
+        SetFileAttributesW((data / L"settings.ini").c_str(), FILE_ATTRIBUTE_NORMAL);
         std::error_code error;
         std::filesystem::remove_all(folder, error);
     }
@@ -92,6 +95,14 @@ bool waitFor(const std::function<bool()> &condition, int timeout = 5000) {
         Sleep(50);
     } while (GetTickCount64() < end);
     return condition();
+}
+
+bool diskTextEquals(const std::filesystem::path &path, const std::wstring &expected) {
+    try {
+        return onp::Document::open(path).text == expected;
+    } catch (const std::exception &) {
+        return false;
+    }
 }
 
 HWND dialogFor(DWORD pid, const wchar_t *title) {
@@ -142,6 +153,289 @@ std::wstring text(HWND editor) {
     return onp::normalizeNewlines(value);
 }
 
+struct LockedFile {
+    HANDLE handle;
+    explicit LockedFile(const std::filesystem::path &path)
+        : handle(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {
+        check(handle != INVALID_HANDLE_VALUE, "Could not lock the failure-path fixture.");
+    }
+    ~LockedFile() {
+        CloseHandle(handle);
+    }
+};
+
+void acknowledge(DWORD pid, const wchar_t *title) {
+    HWND prompt = nullptr;
+    HWND button = nullptr;
+    check(waitFor([&] {
+              prompt = dialogFor(pid, title);
+              button = GetDlgItem(prompt, IDOK);
+              if (!button)
+                  button = GetDlgItem(prompt, IDCANCEL);
+              return prompt && button;
+          }),
+          "The expected failure-path message did not appear.");
+    PostMessageW(button, BM_CLICK, 0, 0);
+    check(waitFor([&] { return !IsWindow(prompt); }), "The failure-path message did not close.");
+}
+
+void failurePaths(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Failure paths.txt";
+    onp::Document source;
+    source.save(path, L"Original");
+    test.start(executable, path);
+    auto window = mainWindow(test.process.dwProcessId);
+    auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Original"; }), "Failure-path sample did not open.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    source.save(path, L"External");
+    SendMessageW(editor, EM_SETSEL, 0, -1);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Pending draft"));
+    const auto drafts = test.data / L"drafts";
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The failure-path draft was not saved.");
+    std::filesystem::path draft;
+    for (const auto &entry : std::filesystem::directory_iterator(drafts))
+        if (entry.path().extension() == L".onp")
+            draft = entry.path();
+    {
+        LockedFile lock(draft);
+        // Model a completed save whose subsequent draft cleanup failed: clean editor, retained draft.
+        SendMessageW(editor, EM_SETMODIFY, FALSE, 0);
+        PostMessageW(window, WM_COMMAND, onp::RecentFirst, 0);
+        acknowledge(test.process.dwProcessId, L"OpenNotepad");
+        check(text(editor) == L"External", "The document was not loaded before the cleanup failure.");
+        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
+              "A draft cleanup failure left a newly opened file outside reading mode.");
+    }
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    SendMessageW(editor, EM_SETSEL, 0, -1);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"After cleanup failure"));
+    check(waitFor([&] { return diskTextEquals(path, L"After cleanup failure"); }),
+          "A failed draft cleanup left loading active and permanently blocked autosave.");
+    check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0,
+          "Autosave after a cleanup failure did not clear the modified flag.");
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
+          "The cleanup failure test window did not close.");
+    test.crash();
+
+    test.start(executable, path);
+    window = mainWindow(test.process.dwProcessId);
+    editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"After cleanup failure"; }),
+          "The history failure-path sample did not reopen.");
+    TestProcess second;
+    second.data = test.data;
+    second.start(executable, path);
+    const auto secondWindow = mainWindow(second.process.dwProcessId);
+    check(waitFor([&] { return text(GetDlgItem(secondWindow, 100)) == L"After cleanup failure"; }),
+          "The older history window did not open.");
+    PostMessageW(window, WM_COMMAND, onp::ClearHistory, 0);
+    acknowledge(test.process.dwProcessId, L"OpenNotepad");
+    check(onp::Settings::load().recent.empty(), "History was not cleared before the stale window closed.");
+    SendMessageW(secondWindow, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(second.process.hProcess, 5000) == WAIT_OBJECT_0,
+          "The older history window did not close.");
+    check(onp::Settings::load().recent.empty(), "Closing another window restored cleared history.");
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
+          "The history-clearing window did not close.");
+}
+
+void cancellationPaths(const std::wstring &executable) {
+    TestProcess test;
+    test.start(executable);
+    auto window = mainWindow(test.process.dwProcessId);
+    auto editor = GetDlgItem(window, 100);
+    const std::wstring pending = L"Keep this note after cancellation";
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(pending.c_str()));
+    const auto drafts = test.data / L"drafts";
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The cancellation draft was not saved.");
+    PostMessageW(window, WM_COMMAND, onp::Open, 0);
+    HWND prompt = nullptr;
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Opening another file did not ask about unsaved changes.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    HWND picker = nullptr;
+    check(waitFor([&] {
+              picker = dialogFor(test.process.dwProcessId, L"Open");
+              return picker != nullptr;
+          }),
+          "The Open file picker did not appear.");
+    check(draftCount(drafts) == 1, "Preparing to open a file deleted the current recovery draft.");
+    PostMessageW(picker, WM_COMMAND, IDCANCEL, 0);
+    check(waitFor([&] { return !IsWindow(picker); }), "The Open file picker did not cancel.");
+    check(text(editor) == pending && SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0,
+          "Cancelling the file picker changed the pending note.");
+    test.crash();
+    test.start(executable);
+    window = mainWindow(test.process.dwProcessId);
+    editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == pending; }), "Cancelling Open lost crash recovery.");
+
+    PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
+    acknowledge(test.process.dwProcessId, L"Recovery");
+    check(text(editor) == pending && draftCount(drafts) == 1,
+          "An empty recovery search discarded the current note or its recovery draft.");
+
+    const auto damaged = drafts / L"damaged.onp";
+    {
+        std::ofstream file(damaged, std::ios::binary);
+        file << "Invalid recovery data";
+    }
+    PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
+    acknowledge(test.process.dwProcessId, L"OpenNotepad");
+    check(text(editor) == pending && draftCount(drafts) == 2,
+          "A damaged recovery candidate changed the current note or deleted recovery data.");
+    std::filesystem::remove(damaged);
+    {
+        onp::DraftStore observer(drafts);
+        check(!observer.recover(), "A failed recovery released the current note's recovery lock.");
+    }
+
+    {
+        onp::DraftStore other(drafts);
+        other.save(onp::Document{}, L"Another saved note", false);
+    }
+    PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Recovering another note did not confirm pending changes.");
+    SendMessageW(prompt, WM_COMMAND, IDCANCEL, 0);
+    check(text(editor) == pending && draftCount(drafts) == 2,
+          "Cancelling recovery changed either saved note.");
+    PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Recovering another note could not be retried after cancellation.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(waitFor([&] {
+              return text(editor) == L"Another saved note" && draftCount(drafts) == 1 &&
+                     SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0;
+          }),
+          "Successful recovery did not replace only the explicitly discarded note.");
+    {
+        onp::DraftStore observer(drafts);
+        check(!observer.recover(), "Recovering another note lost ownership of its recovery lock.");
+    }
+    test.crash();
+    test.start(executable);
+    window = mainWindow(test.process.dwProcessId);
+    editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Another saved note"; }),
+          "Switching recovered notes lost the replacement note after a crash.");
+    discardNew(window, test.process.dwProcessId);
+
+    const auto path = test.folder / L"Missing during open.txt";
+    onp::Document source;
+    source.save(path, L"Original");
+    test.crash();
+    test.start(executable, path);
+    window = mainWindow(test.process.dwProcessId);
+    editor = GetDlgItem(window, 100);
+    check(waitFor([&] {
+              return text(editor) == L"Original" && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0;
+          }),
+          "The failed-open sample did not finish opening.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    std::filesystem::remove(path);
+    SendMessageW(editor, EM_SETSEL, 0, -1);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(pending.c_str()));
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The missing original did not retain a draft.");
+    PostMessageW(window, WM_COMMAND, onp::RecentFirst, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Reopening a missing file did not confirm pending changes.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    acknowledge(test.process.dwProcessId, L"OpenNotepad");
+    check(text(editor) == pending && draftCount(drafts) == 1,
+          "A failed open deleted the current note's recovery draft.");
+    test.crash();
+    test.start(executable);
+    window = mainWindow(test.process.dwProcessId);
+    editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == pending; }), "A failed open lost crash recovery.");
+}
+
+void interruptedClosePaths(const std::wstring &executable) {
+    TestProcess test;
+    test.start(executable);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    const std::wstring pending = L"Keep this note when closing is cancelled";
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(pending.c_str()));
+    const auto drafts = test.data / L"drafts";
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The interrupted-close draft was not saved.");
+    SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+    const auto preferences = test.data / L"settings.ini";
+    check(SetFileAttributesW(preferences.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE,
+          "The interrupted-close preferences fixture could not be protected.");
+    PostMessageW(window, WM_CLOSE, 0, 0);
+    HWND prompt = nullptr;
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Closing with autosave disabled did not ask about pending changes.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Preferences not saved");
+              return prompt != nullptr;
+          }),
+          "Closing with blocked preferences did not report the failure.");
+    check(draftCount(drafts) == 1, "Closing deleted the draft before all close confirmations completed.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(IsWindow(window) && text(editor) == pending && draftCount(drafts) == 1,
+          "Cancelling close after a preference failure lost the pending note's recovery data.");
+    SetFileAttributesW(preferences.c_str(), FILE_ATTRIBUTE_NORMAL);
+
+    PostMessageW(window, WM_QUERYENDSESSION, 0, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "Shutdown query did not confirm pending changes.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(draftCount(drafts) == 1, "A shutdown query discarded recovery before shutdown was confirmed.");
+    SendMessageW(window, WM_ENDSESSION, FALSE, 0);
+    check(IsWindow(window) && text(editor) == pending && draftCount(drafts) == 1,
+          "A cancelled shutdown lost the pending note's recovery data.");
+
+    PostMessageW(window, WM_QUERYENDSESSION, 0, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "A cancelled shutdown prevented another shutdown confirmation.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    SendMessageW(window, WM_ENDSESSION, TRUE, 0);
+    check(draftCount(drafts) == 0, "Confirmed shutdown did not discard the explicitly rejected draft.");
+
+    SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The close test draft could not be recreated.");
+    SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+    PostMessageW(window, WM_CLOSE, 0, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "The final close did not confirm pending changes.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0 && draftCount(drafts) == 0,
+          "Successful close did not remove only the explicitly discarded draft.");
+}
+
 void checkLayout(HWND window, HWND editor) {
     RECT client{}, bounds{}, textBounds{};
     GetClientRect(window, &client);
@@ -180,12 +474,130 @@ void checkLayout(HWND window, HWND editor) {
     check(origin.y - frame.top < MulDiv(12, dpi, 96), "A duplicate native title bar is visible.");
 }
 
+void checkDialogAppearance(HWND dialog) {
+    HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+    if (contrast.dwFlags & HCF_HIGHCONTRASTON)
+        return;
+    BOOL dark = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(dialog, 20, &dark, sizeof(dark))))
+        check(dark != FALSE, "A custom dark dialog has a mismatched light title bar.");
+}
+
+void dialogs(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Dialog sample.txt";
+    onp::Document source;
+    source.save(path, L"Alpha alpha Alpha\nBeta");
+    test.start(executable, path);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Alpha alpha Alpha\nBeta"; }),
+          "The dialog regression document did not finish opening.");
+    SendMessageW(window, WM_COMMAND, onp::Find, 0);
+    HWND find = nullptr;
+    check(waitFor([&] {
+              find = dialogFor(test.process.dwProcessId, L"Find and replace");
+              return find != nullptr;
+          }),
+          "Find and replace did not open.");
+    checkDialogAppearance(find);
+    check(!IsWindowEnabled(GetDlgItem(find, IDC_REPLACE)) &&
+              !IsWindowEnabled(GetDlgItem(find, IDC_REPLACE_ALL)) &&
+              !IsWindowEnabled(GetDlgItem(find, IDC_REPLACEMENT)),
+          "Reading mode did not disable replacement controls.");
+    check(GetNextDlgTabItem(find, GetDlgItem(find, IDC_SEARCH), FALSE) == GetDlgItem(find, IDC_MATCH_CASE),
+          "Keyboard navigation did not skip disabled replacement controls.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Alpha"));
+    check(text(GetDlgItem(find, IDC_SEARCH)) == L"Alpha",
+          "The search input did not accept its text.");
+    SendMessageW(editor, EM_SETSEL, 0, 0);
+    SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
+    DWORD begin = 0, end = 0;
+    SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&begin), reinterpret_cast<LPARAM>(&end));
+    check(begin == 0 && end == 5, "Find next did not select its first match.");
+    SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
+    SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&begin), reinterpret_cast<LPARAM>(&end));
+    check(begin == 6 && end == 11,
+          "Case-insensitive find skipped a match.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    check(IsWindowEnabled(GetDlgItem(find, IDC_REPLACE)) &&
+              IsWindowEnabled(GetDlgItem(find, IDC_REPLACEMENT)),
+          "Editing mode did not restore replacement controls.");
+    check(GetNextDlgTabItem(find, GetDlgItem(find, IDC_SEARCH), FALSE) == GetDlgItem(find, IDC_REPLACEMENT),
+          "Replacement input is missing from the keyboard tab order.");
+    SendDlgItemMessageW(find, IDC_MATCH_CASE, BM_CLICK, 0, 0);
+    check(IsDlgButtonChecked(find, IDC_MATCH_CASE) == BST_CHECKED,
+          "The native Match case checkbox did not toggle.");
+    SendDlgItemMessageW(find, IDC_REPLACEMENT, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"X"));
+    SendMessageW(editor, EM_SETSEL, 0, 0);
+    SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
+    SendDlgItemMessageW(find, IDC_REPLACE, BM_CLICK, 0, 0);
+    check(text(editor) == L"X alpha Alpha\nBeta",
+          "Replace changed the wrong match or ignored case matching.");
+    PostMessageW(find, WM_COMMAND, MAKEWPARAM(IDC_REPLACE_ALL, BN_CLICKED), 0);
+    HWND result = nullptr;
+    check(waitFor([&] {
+              result = dialogFor(test.process.dwProcessId, L"Replace all");
+              return result != nullptr;
+          }),
+          "Replace all did not report its result.");
+    auto acknowledgement = GetDlgItem(result, IDOK);
+    if (!acknowledgement)
+        acknowledgement = GetDlgItem(result, IDCANCEL);
+    check(acknowledgement != nullptr, "The replacement result has no acknowledgement button.");
+    PostMessageW(acknowledgement, BM_CLICK, 0, 0);
+    check(waitFor([&] { return !IsWindow(result); }), "The replacement result did not close.");
+    check(text(editor) == L"X alpha X\nBeta", "Replace all did not preserve nonmatching case.");
+    SendMessageW(find, WM_COMMAND, IDCANCEL, 0);
+    check(!IsWindow(find), "Find and replace did not close.");
+    SendMessageW(window, WM_COMMAND, onp::Preferences, 0);
+    HWND settings = nullptr;
+    check(waitFor([&] {
+              settings = dialogFor(test.process.dwProcessId, L"Settings");
+              return settings != nullptr;
+          }),
+          "Settings did not open for dialog verification.");
+    checkDialogAppearance(settings);
+    const auto fonts = onp::Settings::fontNames();
+    check(SendDlgItemMessageW(settings, IDC_FONTS, CB_GETCOUNT, 0, 0) == static_cast<LRESULT>(fonts.size()),
+          "The font picker does not list all installed Windows families.");
+    const auto selectedFont = static_cast<WPARAM>(fonts.size() - 1);
+    const auto beforeFontChange = text(editor);
+    SendDlgItemMessageW(settings, IDC_FONTS, CB_SETCURSEL, selectedFont, 0);
+    SendMessageW(settings, WM_COMMAND, MAKEWPARAM(IDC_FONTS, CBN_SELCHANGE), 0);
+    check(text(GetDlgItem(settings, IDC_FONTS)) == fonts.back(),
+          "Selecting a system font chose a preset instead.");
+    check(text(editor) == beforeFontChange, "Changing the font modified the document text.");
+    SendMessageW(settings, WM_COMMAND, IDCANCEL, 0);
+    check(!IsWindow(settings), "Settings did not close with Escape's cancel command.");
+    SendMessageW(window, WM_COMMAND, onp::Save, 0);
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
+          "The dialog regression window did not close.");
+    check(onp::Settings::load().font == fonts.back(),
+          "The selected system font did not persist after closing.");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc != 2)
+    if (argc != 2 &&
+        (argc != 3 || (wcscmp(argv[2], L"--dialogs") != 0 && wcscmp(argv[2], L"--failures") != 0)))
         return 2;
     try {
+        if (argc == 3) {
+            if (wcscmp(argv[2], L"--failures") == 0) {
+                failurePaths(argv[1]);
+                cancellationPaths(argv[1]);
+                interruptedClosePaths(argv[1]);
+                std::cout << checks << " failure-path checks passed.\n";
+            } else {
+                dialogs(argv[1]);
+                std::cout << checks << " dialog checks passed.\n";
+            }
+            return 0;
+        }
         TestProcess test;
         const auto file = test.folder / L"Reading sample.txt";
         const std::wstring original = L"Reading sample\n\nCafé, 漢字, and 😀.\nA final line.\n";
@@ -231,6 +643,8 @@ int wmain(int argc, wchar_t **argv) {
             checkLayout(search.window, editor);
         }
         check(text(editor) == original, "Opening changed the document text.");
+        check(text(search.window) == file.filename().wstring() + L" - OpenNotepad",
+              "The window caption contains broken separator characters.");
         check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
               "Files should open in reading mode.");
         check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0, "Opening a file must not mark it modified.");
@@ -259,7 +673,7 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(editor, EM_REDO, 0, 0);
         check(text(editor) == onp::normalizeNewlines(edited), "Redo did not restore the edit.");
         for (int attempt = 0; attempt < 40; ++attempt) {
-            if (onp::Document::open(file).text == onp::normalizeNewlines(edited))
+            if (diskTextEquals(file, onp::normalizeNewlines(edited)))
                 break;
             Sleep(100);
         }
@@ -395,12 +809,21 @@ int wmain(int argc, wchar_t **argv) {
         test.start(argv[1], mixedFile);
         window = mainWindow(test.process.dwProcessId);
         editor = GetDlgItem(window, 100);
-        check(waitFor([&] { return text(editor) == L"First\nSecond\n"; }),
+        check(waitFor([&] {
+                  return text(editor) == L"First\nSecond\n" &&
+                         (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0 &&
+                         text(window) == mixedFile.filename().wstring() + L" - OpenNotepad";
+              }),
               "Mixed-ending sample did not open.");
         SendMessageW(window, WM_COMMAND, onp::Reading, 0);
         SendMessageW(editor, EM_SETSEL, 0, -1);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Recovered named 😀\r\n"));
-        check(waitFor([&] { return draftCount(drafts) == 1; }), "Mixed endings did not retain a draft.");
+        check(text(editor) == L"Recovered named 😀\n", "The named-recovery edit was not applied.");
+        check(waitFor([&] {
+                  return draftCount(drafts) == 1 &&
+                         text(GetDlgItem(window, onp::AutoSaveSetting)) == L"Save paused";
+              }),
+              "Mixed endings did not finish retaining a draft before the simulated crash.");
         check(onp::Document::open(mixedFile).mixedEndings, "Autosave normalized mixed endings silently.");
         test.crash();
         test.start(argv[1]);
@@ -446,7 +869,7 @@ int wmain(int argc, wchar_t **argv) {
         check(draftCount(drafts) == 0, "Autosave wrote a draft while discard confirmation was open.");
         SendMessageW(discardPrompt, WM_COMMAND, IDCANCEL, 0);
         check(text(editor) == L"After prompt", "Cancel discarded pending text.");
-        check(waitFor([&] { return onp::Document::open(promptFile).text == L"After prompt"; }),
+        check(waitFor([&] { return diskTextEquals(promptFile, L"After prompt"); }),
               "Autosave did not resume after a cancelled confirmation.");
 
         SendMessageW(window, WM_COMMAND, onp::New, 0);
@@ -503,6 +926,58 @@ int wmain(int argc, wchar_t **argv) {
         check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
               "The history test window did not close.");
         check(onp::Settings::load().recent.empty(), "Closing a window restored explicitly cleared history.");
+        test.crash();
+        test.start(argv[1], {}, true);
+        window = mainWindow(test.process.dwProcessId);
+        HWND firstRun = nullptr;
+        if (onp::Settings::hasDefaultAssociation()) {
+            check(waitFor([&] { return onp::Settings::load().defaultPromptShown; }),
+                  "Already-default startup did not persist the completed default-app decision.");
+            check(dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?") == nullptr,
+                  "First launch asked to become the default even though OpenNotepad is already selected.");
+            std::cout << "Already-default first launch did not show a default-app prompt.\n";
+        } else {
+            check(waitFor([&] {
+                      firstRun = dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?");
+                      return firstRun != nullptr;
+                  }),
+                  "First launch did not offer default-app settings.");
+            PostMessageW(firstRun, WM_COMMAND, IDNO, 0);
+            check(waitFor([&] { return !IsWindow(firstRun); }),
+                  "Declining the default-app offer did not close it.");
+        }
+        check(onp::Settings::load().defaultPromptShown, "The first-launch decision was not saved.");
+        SendMessageW(window, WM_CLOSE, 0, 0);
+        check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
+              "First-launch test did not close.");
+        test.crash();
+        test.start(argv[1], {}, true);
+        window = mainWindow(test.process.dwProcessId);
+        check(dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?") == nullptr,
+              "The default-app offer repeated after it had been dismissed.");
+        const auto preferenceFile = test.data / L"settings.ini";
+        const auto preferenceBytes = onp::Document::open(preferenceFile).originalBytes;
+        check(SetFileAttributesW(preferenceFile.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE,
+              "Preference failure fixture could not be protected.");
+        SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+        check(text(GetDlgItem(window, onp::AutoSaveSetting)) == L"Settings not saved",
+              "A preference write failure was silently ignored.");
+        PostMessageW(window, WM_CLOSE, 0, 0);
+        HWND preferencePrompt = nullptr;
+        check(waitFor([&] {
+                  preferencePrompt = dialogFor(test.process.dwProcessId, L"Preferences not saved");
+                  return preferencePrompt != nullptr;
+              }),
+              "Closing did not report failed preferences.");
+        PostMessageW(preferencePrompt, WM_COMMAND, IDNO, 0);
+        check(waitFor([&] { return !IsWindow(preferencePrompt); }) && IsWindow(window),
+              "Cancelling close after a preference failure did not keep the app open.");
+        SetFileAttributesW(preferenceFile.c_str(), FILE_ATTRIBUTE_NORMAL);
+        check(onp::Document::open(preferenceFile).originalBytes == preferenceBytes,
+              "A failed UI preference save changed the previous settings.");
+        SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+        check(text(GetDlgItem(window, onp::AutoSaveSetting)) != L"Settings not saved",
+              "Preference saving did not recover after the write failure was resolved.");
         std::cout << checks << " UI checks passed.\n";
         return 0;
     } catch (const std::exception &error) {

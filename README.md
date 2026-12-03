@@ -10,11 +10,19 @@ A native Windows text reader and editor with a dark theme and a full-window text
 
 ## Install
 
-**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases/download/v0.1.3/OpenNotepad-Setup.exe)** · [All releases](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)
+**[Download OpenNotepad for Windows](https://github.com/eolobinhooooooooooooooohhoooooo/OpenNotepad/releases)**
 
-Open the installer, select Install, and launch from the Start menu. It picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
+Download **OpenNotepad-Setup.exe** from a release, select Install, and launch **OpenNotepad (Notepad)** from Start. Searching for **notepad** can find this shortcut after Windows indexes it. The installer picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
+
+On first launch, OpenNotepad offers Windows Default Apps for `.txt`, `.md`, `.log`, `.csv`, and other supported text formats, unless it is already selected for a supported format. The offer is shown only once. Windows requires you to confirm the associations; installation never changes them automatically. You can return through **File > Default apps**.
 
 Targets Windows 10 and 11 on x86, x64, and ARM64 where applicable. See [tested compatibility and current limits](docs/compatibility.md). Unsigned releases may trigger Windows SmartScreen.
+
+To verify a download, compare this output with the matching entry in **SHA256SUMS.txt** from the same release:
+
+```powershell
+Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
+```
 
 ## Features
 

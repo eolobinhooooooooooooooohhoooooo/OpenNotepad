@@ -26,6 +26,7 @@ class DraftStore {
     void save(const Document &document, const std::wstring &text, bool formatDirty);
     void clear();
     void release();
+    void swap(DraftStore &other) noexcept;
     const std::filesystem::path &path() const {
         return path_;
     }

@@ -116,6 +116,41 @@ void independentNotes(const std::filesystem::path &root) {
     check(std::filesystem::is_empty(folder), "Independent draft cleanup left files behind.");
 }
 
+void transferredOwnership(const std::filesystem::path &root) {
+    using namespace onp;
+    const auto firstFolder = root / L"transfer-first";
+    const auto secondFolder = root / L"transfer-second";
+    DraftStore first(firstFolder), second(secondFolder);
+    first.save(Document{}, L"First owned note", false);
+    second.save(Document{}, L"Second owned note", false);
+    const auto firstPath = first.path();
+    const auto secondPath = second.path();
+    first.swap(second);
+    check(first.path() == secondPath && second.path() == firstPath,
+          "Swapping recovery stores did not transfer their paths.");
+    DraftStore firstObserver(firstFolder), secondObserver(secondFolder);
+    check(!firstObserver.recover() && !secondObserver.recover(),
+          "Swapping recovery stores released an active note's lock.");
+    first.swap(first);
+    check(first.path() == secondPath && !secondObserver.recover(),
+          "Self-swapping a recovery store changed its ownership.");
+    first.save(Document{}, L"Updated second note", false);
+    second.clear();
+    check(!std::filesystem::exists(firstPath) && std::filesystem::exists(secondPath),
+          "Clearing a swapped recovery store deleted the wrong note.");
+    first.release();
+    const auto recovered = secondObserver.recover();
+    check(recovered && recovered->text == L"Updated second note",
+          "A swapped recovery store saved its text into the wrong note.");
+    secondObserver.clear();
+    first.save(Document{}, L"New note in transferred folder", false);
+    check(first.path().parent_path() == secondFolder,
+          "A swapped recovery store created a new note in its old folder.");
+    first.clear();
+    check(std::filesystem::is_empty(firstFolder) && std::filesystem::is_empty(secondFolder),
+          "Transferring recovery ownership leaked recovery files or locks.");
+}
+
 void conflicts(const std::filesystem::path &root) {
     using namespace onp;
     const auto folder = root / L"conflicts";
@@ -221,6 +256,7 @@ int main() {
         Sandbox sandbox;
         roundTrips(sandbox.folder);
         independentNotes(sandbox.folder);
+        transferredOwnership(sandbox.folder);
         conflicts(sandbox.folder);
         failures(sandbox.folder);
         damagedFiles(sandbox.folder);

@@ -1,4 +1,4 @@
-## OpenNotepad 0.1.3
+## OpenNotepad 0.1.4
 
 A compact title bar with action icons, a centered document title and window controls.
 
@@ -10,6 +10,17 @@ A compact title bar with action icons, a centered document title and window cont
 - Each window has a separately locked draft. Damaged drafts are retained rather than deleted.
 - Use File > Recover saved note to open remaining drafts; notes active in another window are skipped.
 - Clearing recent files no longer restores the current file to history when the window closes.
+- Clearing history also invalidates pending history in older windows, so closing another window does not restore the cleared list.
+- Windows merge independent preference and recent-file changes instead of replacing each other's complete settings snapshots.
+- A draft cleanup failure during file opening no longer leaves reading mode or autosave in an inconsistent state.
+- Cancelled or failed Open operations and unavailable or damaged recovery candidates no longer remove the current note's recovery draft.
+- Discarding a draft waits for a successful document switch, completed close confirmation, or confirmed Windows shutdown; cancelling those operations keeps crash recovery intact.
+- Readers allow atomic replacement, so opening a document does not block another window's save. Concurrent reading and saving have a regression test.
+- Unsupported control characters are rejected before replacing an existing file or creating a new one.
+- Preferences are replaced atomically. A failed write keeps the previous settings and is reported instead of being silently ignored.
+- First launch offers Windows Default Apps without forcing file associations. Start includes a searchable OpenNotepad (Notepad) shortcut.
+- The default-app offer is skipped when OpenNotepad is already selected for a supported format. Older windows cannot reset its saved dismissal when updating preferences.
+- Pull requests and releases use the same build and installer validation, including version, architecture, payload hash, startup, and uninstall checks.
 - Plain-text files with UTF-8, UTF-16, and explicit Windows-1252 support.
 - Offline installer with automatic native x86/x64/ARM64 app selection.
 

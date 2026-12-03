@@ -27,6 +27,8 @@ class App {
     static LRESULT CALLBACK comboProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id,
                                       DWORD_PTR data);
     static INT_PTR CALLBACK settingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK dialogEditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+                                           UINT_PTR id, DWORD_PTR data);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
     void createControls();
     void layout();
@@ -42,14 +44,19 @@ class App {
     void command(int id);
     void fileMenu();
     void settingsDialog();
+    void themeDialog(HWND dialog);
+    INT_PTR dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    bool persistSettings();
+    void defaultApps();
+    void offerDefaultApps();
     void showMenu(HMENU menu, HWND anchor);
     void open(const std::filesystem::path &path);
-    bool openDraft();
+    bool openDraft(bool confirm = false);
     void chooseOpen();
     bool save(bool saveAs = false);
     bool saveDocument(bool saveAs);
     bool autoSave();
-    bool confirmDiscard();
+    bool confirmDiscard(bool *discard = nullptr);
     void newDocument();
     void discardDraft();
     std::wstring caption() const;
@@ -93,6 +100,8 @@ class App {
     bool autoSaveError_ = false;
     bool highContrast_ = false;
     bool historyCleared_ = false;
+    bool settingsError_ = false;
+    bool discardOnShutdown_ = false;
     int hovered_ = 0;
     int dpi_ = 96;
     COLORREF background_ = RGB(32, 32, 32);

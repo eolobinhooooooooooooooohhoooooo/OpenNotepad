@@ -55,6 +55,13 @@ CMakeUserPresets.json
 CMakeCache.txt
 CMakeFiles/
 Testing/
+TestResults/
+test-results/
+test-output/
+settings.ini
+*.trx
+*.coverage
+*.sarif
 *.exe
 *.dll
 *.lib

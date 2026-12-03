@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.3"
+  #define AppVersion "0.1.4"
 #endif
 #ifndef BuildRoot
   #define BuildRoot "..\build"
@@ -46,10 +46,35 @@ Source: "{#BuildRoot}\arm64\Release\OpenNotepad.exe"; DestDir: "{app}"; Flags: i
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\OpenNotepad"; Filename: "{app}\OpenNotepad.exe"
+Name: "{userprograms}\OpenNotepad (Notepad)"; Filename: "{app}\OpenNotepad.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenNotepad.exe"; Comment: "OpenNotepad text editor"; AppUserModelID: "OpenNotepad.Desktop"
 Name: "{userdesktop}\OpenNotepad"; Filename: "{app}\OpenNotepad.exe"; Tasks: desktopicon
 
+[InstallDelete]
+Type: files; Name: "{userprograms}\OpenNotepad.lnk"
+
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\OpenNotepad.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\OpenNotepad.exe"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "OpenNotepad"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A native text reader and editor for plain-text documents."
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\OpenNotepad.exe,0"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "OpenNotepad"; ValueData: "Software\OpenNotepad\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\OpenNotepad.Text"; ValueType: string; ValueName: ""; ValueData: "OpenNotepad text document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\OpenNotepad.Text\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\OpenNotepad.exe,0"
+Root: HKCU; Subkey: "Software\Classes\OpenNotepad.Text\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\OpenNotepad.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".text"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".markdown"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".log"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".csv"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tsv"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ini"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cfg"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".conf"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".json"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xml"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".yaml"; ValueData: "OpenNotepad.Text"
+Root: HKCU; Subkey: "Software\OpenNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".yml"; ValueData: "OpenNotepad.Text"
 Root: HKCU; Subkey: "Software\Classes\Applications\OpenNotepad.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "OpenNotepad"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\OpenNotepad.exe\shell\open\command"; ValueType: string; ValueData: """{app}\OpenNotepad.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\Applications\OpenNotepad.exe\SupportedTypes"; ValueType: string; ValueName: ".txt"; ValueData: ""
@@ -71,6 +96,21 @@ Root: HKCU; Subkey: "Software\Classes\Applications\OpenNotepad.exe\SupportedType
 Filename: "{app}\OpenNotepad.exe"; Description: "Open OpenNotepad"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  SHCNE_UPDATEITEM = $00002000;
+  SHCNF_PATHW = $0005;
+  SHCNF_FLUSH = $1000;
+
+procedure SHChangeNotify(EventId: Integer; Flags: Cardinal; Item1: String; Item2: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW or SHCNF_FLUSH,
+      ExpandConstant('{userprograms}\OpenNotepad (Notepad).lnk'), 0);
+end;
+
 function UseX86: Boolean;
 begin
   Result := not IsWin64;

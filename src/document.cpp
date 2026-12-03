@@ -6,6 +6,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace onp {
 namespace {
@@ -33,8 +34,8 @@ class File {
 };
 
 std::vector<unsigned char> readBytes(const std::filesystem::path &path) {
-    File file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                          FILE_ATTRIBUTE_NORMAL, nullptr));
+    File file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (file.get() == INVALID_HANDLE_VALUE) {
         throw std::runtime_error("The file could not be opened. Check its location and permissions.");
     }
@@ -251,12 +252,12 @@ bool Document::changedOnDisk() const {
 
 void Document::save(const std::filesystem::path &target, const std::wstring &updatedText,
                     bool overwriteExternalChange) {
-    const auto absolute = std::filesystem::absolute(target);
+    auto absolute = std::filesystem::absolute(target);
     if (!overwriteExternalChange && !path.empty() && _wcsicmp(absolute.c_str(), path.c_str()) == 0 &&
         changedOnDisk()) {
         throw std::runtime_error("This file changed outside OpenNotepad. Reopen it or save a separate copy.");
     }
-    const auto normalized = normalizeNewlines(updatedText);
+    auto normalized = normalizeNewlines(updatedText);
     auto bytes = encode(normalized);
     if (bytes.size() > maxFileBytes) {
         throw std::runtime_error(
@@ -269,6 +270,7 @@ void Document::save(const std::filesystem::path &target, const std::wstring &upd
             bytes = originalBytes;
         }
     }
+    const bool nextMixedEndings = decode(bytes, true).mixedEndings;
     std::filesystem::path temporary;
     bool created = false;
     for (unsigned int attempt = 0; attempt < 64; ++attempt) {
@@ -313,10 +315,10 @@ void Document::save(const std::filesystem::path &target, const std::wstring &upd
         DeleteFileW(temporary.c_str());
         throw std::runtime_error("The file could not be replaced. Check permissions or use Save As.");
     }
-    path = absolute;
-    text = normalized;
+    path = std::move(absolute);
+    text = std::move(normalized);
     originalBytes = std::move(bytes);
-    mixedEndings = decode(originalBytes, true).mixedEndings;
+    mixedEndings = nextMixedEndings;
 }
 
 const wchar_t *encodingName(Encoding encoding) {

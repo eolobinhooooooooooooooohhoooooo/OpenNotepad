@@ -9,26 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86, x64, arm64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Audit repository
-        shell: pwsh
-        run: ./scripts/audit-repository.ps1
-      - run: cmake --preset ${{ matrix.arch }}
-      - run: cmake --build --preset ${{ matrix.arch }} --parallel
-      - if: matrix.arch != 'arm64'
-        run: ctest --preset ${{ matrix.arch }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: OpenNotepad-${{ matrix.arch }}
-          path: build/${{ matrix.arch }}/Release/OpenNotepad.exe
-          if-no-files-found: error
+  validate:
+    uses: ./.github/workflows/build.yml

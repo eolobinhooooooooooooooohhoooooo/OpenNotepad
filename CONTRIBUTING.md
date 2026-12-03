@@ -31,7 +31,7 @@ Build all three release presets, then compile `packaging/installer.iss` with Inn
 ISCC.exe packaging\installer.iss
 ```
 
-The offline setup is written to `dist/OpenNotepad-Setup.exe`. Test installing, reinstalling, and uninstalling with a standard user account. Preserve documents and settings; never change default file associations or the system Notepad.
+The offline setup is written to `dist/OpenNotepad-Setup.exe`. Run `powershell -File scripts/test-installer.ps1` only when no existing OpenNotepad installation is present. It checks the installed version, native architecture, SHA-256 against the build payload, startup, registration, reinstall, and uninstall. Its application data is isolated; it must never change default file associations or the system Notepad.
 
 ## Publishing
 
@@ -39,4 +39,4 @@ Only reviewed source, tests, packaging scripts, and public documentation belong 
 
 The root `.gitignore` allows only known project paths. It also excludes credentials, private keys, local environment files, binaries, logs, and archives inside allowed folders. It is a guardrail, not a substitute for reviewing the complete staged file list and diff. Build outputs belong in GitHub Releases, never source commits.
 
-Tagging `v*` runs the release workflow. It validates the tag against the CMake version, tests x86/x64, cross-builds ARM64, packages the installer, and creates a prerelease with SHA-256 checksums. Promote it only after checking the release and compatibility notes. Builds are not code-signed.
+`ci.yml` and `release.yml` call the same `build.yml` workflow, including installer validation for pull requests. `scripts/check-version.ps1` prevents metadata drift. Tagging `v*` publishes only validated package artifacts after checking the tag and SHA-256 manifest. Failed tags are not rewritten. Download and test the published installer before announcing completion. GitHub Actions remain SHA-pinned; Dependabot proposes updates. Builds are not code-signed.
