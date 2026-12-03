@@ -82,17 +82,49 @@ std::filesystem::path Settings::dataDirectory() {
 }
 
 bool Settings::hasDefaultAssociation() {
-    for (const auto extension : {L".txt", L".text", L".md", L".markdown", L".log", L".csv", L".tsv", L".ini",
-                                 L".cfg", L".conf", L".json", L".xml", L".yaml", L".yml"}) {
-        std::array<wchar_t, 256> association{};
-        DWORD size = static_cast<DWORD>(association.size());
-        if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, extension, nullptr, association.data(),
-                                        &size)) &&
-            (_wcsicmp(association.data(), L"OpenNotepad.Text") == 0 ||
-             _wcsicmp(association.data(), L"Applications\\OpenNotepad.exe") == 0))
-            return true;
+    const auto associations = fileAssociations();
+    return std::any_of(associations.begin(), associations.end(),
+                       [](const auto &association) { return association.isDefault; });
+}
+
+std::vector<FileAssociation> Settings::fileAssociations() {
+    using Advice = AssociationAdvice;
+    std::vector<FileAssociation> associations{{L".txt", L"Plain text", Advice::Recommended, {}},
+                                              {L".text", L"Plain text", Advice::Recommended, {}},
+                                              {L".log", L"Text logs", Advice::Recommended, {}},
+                                              {L".md", L"Markdown source", Advice::Recommended, {}},
+                                              {L".markdown", L"Markdown source", Advice::Recommended, {}},
+                                              {L".ini", L"Application settings", Advice::Optional, {}},
+                                              {L".cfg", L"Configuration", Advice::Optional, {}},
+                                              {L".conf", L"Configuration", Advice::Optional, {}},
+                                              {L".json", L"Structured text", Advice::Optional, {}},
+                                              {L".xml", L"Structured text", Advice::Optional, {}},
+                                              {L".yaml", L"Configuration", Advice::Optional, {}},
+                                              {L".yml", L"Configuration", Advice::Optional, {}},
+                                              {L".csv", L"Prefer a spreadsheet", Advice::Spreadsheet, {}},
+                                              {L".tsv", L"Prefer a spreadsheet", Advice::Spreadsheet, {}}};
+    for (auto &association : associations) {
+        std::array<wchar_t, 256> progId{};
+        DWORD size = static_cast<DWORD>(progId.size());
+        const bool configured =
+            SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, association.extension, nullptr,
+                                        progId.data(), &size)) &&
+            progId[0];
+        if (configured)
+            association.isDefault = _wcsicmp(progId.data(), L"OpenNotepad.Text") == 0 ||
+                                    _wcsicmp(progId.data(), L"Applications\\OpenNotepad.exe") == 0;
+        std::array<wchar_t, 512> name{};
+        size = static_cast<DWORD>(name.size());
+        if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, association.extension, nullptr,
+                                        name.data(), &size)) &&
+            name[0])
+            association.currentApp = name.data();
+        else
+            association.currentApp = association.isDefault ? L"OpenNotepad"
+                                     : configured          ? L"Another app"
+                                                           : L"Not configured";
     }
-    return false;
+    return associations;
 }
 
 std::vector<std::wstring> Settings::fontNames() {

@@ -14,7 +14,7 @@ A native Windows text reader and editor with a dark theme and a full-window text
 
 Download **OpenNotepad-Setup.exe** from a release, select Install, and launch **OpenNotepad (Notepad)** from Start. Searching for **notepad** can find this shortcut after Windows indexes it. The installer picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
 
-On first launch, OpenNotepad offers Windows Default Apps for `.txt`, `.md`, `.log`, `.csv`, and other supported text formats, unless it is already selected for a supported format. The offer is shown only once. Windows requires you to confirm the associations; installation never changes them automatically. You can return through **File > Default apps**.
+On first launch, OpenNotepad offers a default-file guide, unless it is already selected for a supported format. The offer is shown only once. **File > Default apps** shows recommended text formats (`.txt`, `.text`, `.log`, `.md`, `.markdown`), their current Windows defaults, and optional configuration formats. CSV/TSV are marked as better suited to a spreadsheet; website and email links are not claimed. **Open Windows settings** opens the official confirmation page. Windows may require choosing each extension separately; the app and installer never force or silently change associations.
 
 Targets Windows 10 and 11 on x86, x64, and ARM64 where applicable. See [tested compatibility and current limits](docs/compatibility.md). Unsigned releases may trigger Windows SmartScreen.
 

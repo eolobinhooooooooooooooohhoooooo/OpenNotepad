@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 
 IDI_APP ICON "app.ico"
@@ -29,6 +30,21 @@ BEGIN
     BEGIN
         VALUE "Translation", 0x409, 1200
     END
+END
+
+IDD_DEFAULTS DIALOGEX 0, 0, 448, 310
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX
+CAPTION "Default text files"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Choose OpenNotepad for everyday text files. Windows confirms each change; this screen never changes your defaults automatically.", IDC_DEFAULT_INTRO, 12, 12, 424, 26
+    LTEXT "Checking current defaults...", IDC_DEFAULT_STATUS, 12, 42, 424, 14
+    CONTROL "File types and current defaults", IDC_DEFAULT_LIST, WC_LISTVIEW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 12, 60, 424, 156
+    LTEXT "Markdown opens as plain text. Configuration formats are optional; keep CSV/TSV with your spreadsheet. No website or email links are claimed.", IDC_DEFAULT_HINT, 12, 224, 424, 26
+    CONTROL "Show optional formats and table files", IDC_DEFAULT_OPTIONAL, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 258, 424, 14
+    DEFPUSHBUTTON "Open Windows settings", IDC_DEFAULT_WINDOWS, 184, 280, 126, 18
+    PUSHBUTTON "Refresh", IDC_DEFAULT_REFRESH, 316, 280, 56, 18
+    PUSHBUTTON "Done", IDCANCEL, 378, 280, 58, 18
 END
 
 IDD_SETTINGS DIALOGEX 0, 0, 292, 218

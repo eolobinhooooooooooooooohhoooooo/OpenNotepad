@@ -4,6 +4,7 @@
 #include "resource.h"
 #include "settings.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <richedit.h>
 #include <windows.h>
@@ -262,14 +263,16 @@ void cancellationPaths(const std::wstring &executable) {
           "Opening another file did not ask about unsaved changes.");
     SendMessageW(prompt, WM_COMMAND, IDNO, 0);
     HWND picker = nullptr;
+    HWND cancel = nullptr;
     check(waitFor([&] {
               picker = dialogFor(test.process.dwProcessId, L"Open");
-              return picker != nullptr;
+              cancel = GetDlgItem(picker, IDCANCEL);
+              return picker && cancel && IsWindowEnabled(cancel);
           }),
           "The Open file picker did not appear.");
     check(draftCount(drafts) == 1, "Preparing to open a file deleted the current recovery draft.");
-    PostMessageW(picker, WM_COMMAND, IDCANCEL, 0);
-    check(waitFor([&] { return !IsWindow(picker); }), "The Open file picker did not cancel.");
+    PostMessageW(cancel, BM_CLICK, 0, 0);
+    check(waitFor([&] { return !IsWindow(picker); }, 10000), "The Open file picker did not cancel.");
     check(text(editor) == pending && SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0,
           "Cancelling the file picker changed the pending note.");
     test.crash();
@@ -459,6 +462,10 @@ void checkLayout(HWND window, HWND editor) {
         MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&button), 2);
         check(button.left >= previous && button.right <= client.right && button.bottom <= bounds.top,
               "Toolbar controls overlap or extend outside the window.");
+        if (id == onp::File || id == onp::Open || id == onp::Reading || id == onp::Pin || id == onp::Save ||
+            id == onp::Undo || id == onp::Redo)
+            check(button.right - button.left == MulDiv(36, dpi, 96),
+                  "Toolbar actions lost their consistent, comfortably sized hit areas.");
         previous = button.right;
     }
     RECT autosave{};
@@ -474,6 +481,19 @@ void checkLayout(HWND window, HWND editor) {
     check(origin.y - frame.top < MulDiv(12, dpi, 96), "A duplicate native title bar is visible.");
 }
 
+void checkAppearanceResources(HWND window, HANDLE process) {
+    SendMessageW(window, WM_COMMAND, onp::ZoomIn, 0);
+    SendMessageW(window, WM_COMMAND, onp::ZoomOut, 0);
+    const auto before = GetGuiResources(process, GR_GDIOBJECTS);
+    check(before > 0, "The typography resource test could not read the application's GDI objects.");
+    for (int pass = 0; pass < 20; ++pass) {
+        SendMessageW(window, WM_COMMAND, onp::ZoomIn, 0);
+        SendMessageW(window, WM_COMMAND, onp::ZoomOut, 0);
+    }
+    check(GetGuiResources(process, GR_GDIOBJECTS) <= before + 2,
+          "Repeated appearance changes leaked title or icon font resources.");
+}
+
 void checkDialogAppearance(HWND dialog) {
     HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
@@ -482,6 +502,77 @@ void checkDialogAppearance(HWND dialog) {
     BOOL dark = FALSE;
     if (SUCCEEDED(DwmGetWindowAttribute(dialog, 20, &dark, sizeof(dark))))
         check(dark != FALSE, "A custom dark dialog has a mismatched light title bar.");
+}
+
+void defaultsGuide(const std::wstring &executable) {
+    TestProcess test;
+    const auto before = onp::Settings::fileAssociations();
+    test.start(executable);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    const std::wstring pending = L"Unsaved text while reviewing default apps";
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(pending.c_str()));
+    SendMessageW(window, WM_COMMAND, onp::DefaultApps, 0);
+    HWND guide = nullptr;
+    check(waitFor([&] {
+              guide = dialogFor(test.process.dwProcessId, L"Default text files");
+              return guide != nullptr;
+          }),
+          "The assisted default-file guide did not open.");
+    checkDialogAppearance(guide);
+    const auto list = GetDlgItem(guide, IDC_DEFAULT_LIST);
+    check(ListView_GetItemCount(list) == 5,
+          "The default-file guide did not start with only recommended types.");
+    check(IsDlgButtonChecked(guide, IDC_DEFAULT_OPTIONAL) == BST_UNCHECKED,
+          "Optional configuration and spreadsheet formats were selected by default.");
+    check(text(GetDlgItem(guide, IDC_DEFAULT_INTRO)).find(L"never changes your defaults automatically") !=
+              std::wstring::npos,
+          "The guide incorrectly promises automatic or bulk default changes.");
+    check(text(GetDlgItem(guide, IDC_DEFAULT_HINT)).find(L"No website or email links") != std::wstring::npos,
+          "The guide does not explain that link protocols are excluded.");
+    check(text(GetDlgItem(guide, IDC_DEFAULT_WINDOWS)) == L"Open Windows settings",
+          "The primary action misrepresents the Windows confirmation step.");
+    const auto current = onp::Settings::fileAssociations();
+    size_t selected = 0;
+    for (const auto &association : current)
+        if (association.advice == onp::AssociationAdvice::Recommended && association.isDefault)
+            ++selected;
+    check(text(GetDlgItem(guide, IDC_DEFAULT_STATUS)) ==
+              std::to_wstring(selected) + L" of 5 recommended file types currently use OpenNotepad",
+          "The guide's summary does not match effective Windows associations.");
+    SendDlgItemMessageW(guide, IDC_DEFAULT_OPTIONAL, BM_CLICK, 0, 0);
+    check(ListView_GetItemCount(list) == 14, "Showing optional formats lost a registered file type.");
+    SendDlgItemMessageW(guide, IDC_DEFAULT_REFRESH, BM_CLICK, 0, 0);
+    check(ListView_GetItemCount(list) == 14, "Refreshing reset the selected format filter.");
+    SendDlgItemMessageW(guide, IDC_DEFAULT_OPTIONAL, BM_CLICK, 0, 0);
+    check(ListView_GetItemCount(list) == 5, "Hiding optional formats left nonrecommended types visible.");
+    SendMessageW(window, WM_COMMAND, onp::DefaultApps, 0);
+    check(dialogFor(test.process.dwProcessId, L"Default text files") == guide,
+          "Reopening the guide created a duplicate window.");
+    SetWindowPos(guide, nullptr, 0, 0, 640, 480, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT client{};
+    GetClientRect(guide, &client);
+    for (const int id : {IDC_DEFAULT_INTRO, IDC_DEFAULT_STATUS, IDC_DEFAULT_LIST, IDC_DEFAULT_HINT,
+                         IDC_DEFAULT_OPTIONAL, IDC_DEFAULT_WINDOWS, IDC_DEFAULT_REFRESH, IDCANCEL}) {
+        RECT bounds{};
+        GetWindowRect(GetDlgItem(guide, id), &bounds);
+        MapWindowPoints(nullptr, guide, reinterpret_cast<POINT *>(&bounds), 2);
+        check(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= client.right &&
+                  bounds.bottom <= client.bottom && bounds.right > bounds.left && bounds.bottom > bounds.top,
+              "A default-file guide control was clipped after resizing.");
+    }
+    SendMessageW(guide, WM_ACTIVATE, WA_ACTIVE, 0);
+    check(ListView_GetItemCount(list) == 5,
+          "Returning from Windows Settings did not preserve the guide filter.");
+    SendMessageW(guide, WM_COMMAND, IDCANCEL, 0);
+    check(!IsWindow(guide), "The default-file guide did not close with its cancel command.");
+    check(text(editor) == pending && SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0,
+          "Reviewing default apps changed or discarded pending document text.");
+    const auto after = onp::Settings::fileAssociations();
+    check(after.size() == before.size(), "The guide changed the supported association catalog.");
+    for (size_t i = 0; i < before.size(); ++i)
+        check(before[i].isDefault == after[i].isDefault && before[i].currentApp == after[i].currentApp,
+              "Reviewing the guide changed a Windows default without user confirmation.");
 }
 
 void dialogs(const std::wstring &executable) {
@@ -583,11 +674,15 @@ void dialogs(const std::wstring &executable) {
 
 int wmain(int argc, wchar_t **argv) {
     if (argc != 2 &&
-        (argc != 3 || (wcscmp(argv[2], L"--dialogs") != 0 && wcscmp(argv[2], L"--failures") != 0)))
+        (argc != 3 || (wcscmp(argv[2], L"--dialogs") != 0 && wcscmp(argv[2], L"--failures") != 0 &&
+                       wcscmp(argv[2], L"--defaults") != 0)))
         return 2;
     try {
         if (argc == 3) {
-            if (wcscmp(argv[2], L"--failures") == 0) {
+            if (wcscmp(argv[2], L"--defaults") == 0) {
+                defaultsGuide(argv[1]);
+                std::cout << checks << " default-guide checks passed.\n";
+            } else if (wcscmp(argv[2], L"--failures") == 0) {
                 failurePaths(argv[1]);
                 cancellationPaths(argv[1]);
                 interruptedClosePaths(argv[1]);
@@ -656,6 +751,7 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(search.window, WM_COMMAND, onp::FontGeorgia, 0);
         SendMessageW(search.window, WM_COMMAND, onp::SpacingAiry, 0);
         SendMessageW(search.window, WM_COMMAND, onp::ZoomIn, 0);
+        checkAppearanceResources(search.window, test.process.hProcess);
         check(text(editor) == original, "Presentation controls changed text.");
         check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0, "Presentation controls marked text modified.");
         checkLayout(search.window, editor);

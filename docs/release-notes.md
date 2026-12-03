@@ -3,6 +3,7 @@
 A compact title bar with action icons, a centered document title and window controls.
 
 - Integrated one-row title and toolbar layout with neutral colors and settings panel.
+- Larger, antialiased Windows toolbar icons, consistent 36-pixel action targets, rounded hover states, and a clearer title showing the document and app name. Native icon-font and vector fallbacks keep Windows 10 compatibility without downloading fonts. Existing document typography preferences are preserved.
 - Autosave is on by default. Pause in typing to save; turn it off in Settings.
 - Unsaved notes and external conflicts keep a local recovery draft. On the next launch, drafts are recovered as editable, still-unsaved text.
 - Named files keep their encoding, BOM, and line endings during saves.
@@ -19,6 +20,8 @@ A compact title bar with action icons, a centered document title and window cont
 - Unsupported control characters are rejected before replacing an existing file or creating a new one.
 - Preferences are replaced atomically. A failed write keeps the previous settings and is reported instead of being silently ignored.
 - First launch offers Windows Default Apps without forcing file associations. Start includes a searchable OpenNotepad (Notepad) shortcut.
+- File > Default apps now opens an assisted guide with five recommended text formats, effective Windows defaults, optional configuration formats, and a direct Windows Settings button. CSV/TSV remain spreadsheet recommendations; link protocols are excluded. Windows confirmation is still required, with no unsupported bulk-association changes.
+- The Open cancellation regression test waits for the native Cancel button and invokes its click notification instead of sending an incomplete dialog command.
 - The default-app offer is skipped when OpenNotepad is already selected for a supported format. Older windows cannot reset its saved dismissal when updating preferences.
 - Pull requests and releases use the same build and installer validation, including version, architecture, payload hash, startup, and uninstall checks.
 - Plain-text files with UTF-8, UTF-16, and explicit Windows-1252 support.

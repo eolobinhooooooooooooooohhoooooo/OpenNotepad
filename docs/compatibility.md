@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 161 document/preferences/history, 459 recovery, 230 UI/dialog, and 79 failure-path checks passed |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 929 automated checks passed |
+| Windows 11, build 26300 | x64 | 213 document/preferences/history, 459 recovery, 307 UI/dialog/default-guide, and 79 failure-path checks passed |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1058 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Earlier native binary cross-built successfully; current changes and hardware runtime testing pending |
 
@@ -15,9 +15,13 @@ This initial release does not claim that every Windows build has been tested. Wi
 
 The x64 executable's import table contains only Windows system libraries; it does not import a separate MSVC or .NET runtime. Local installer tests confirmed that the Start menu entry and Open with registration are added and removed, while preferences, the default `.txt` association, and the system Notepad remain unchanged. These are current-account checks, not a clean-machine or every-build certification. Manual Narrator, high-contrast, and multi-monitor/DPI coverage is still pending.
 
-The installer registers **OpenNotepad (Notepad)** in Start and registers supported text extensions with Windows Default Apps. Search availability depends on Windows indexing and policy; the application never replaces `notepad.exe`. First launch offers the official Default Apps page. Windows 11 versions with the supported URI open the OpenNotepad-specific page; older Windows versions may open the general Default Apps page. File associations change only after the user confirms them in Windows.
+The installer registers **OpenNotepad (Notepad)** in Start and registers supported text extensions with Windows Default Apps. Search availability depends on Windows indexing and policy; the application never replaces `notepad.exe`. First launch offers an assisted default-file guide. The guide recommends `.txt`, `.text`, `.log`, `.md`, and `.markdown`, shows current effective defaults, and refreshes when activated or when Refresh is selected. Configuration formats are optional; CSV/TSV are marked as spreadsheet formats. Markdown remains plain text. No website, email, or other link protocols are registered.
+
+The guide's **Open Windows settings** button uses the official Default Apps URI. Windows 11 versions with the supported URI open the OpenNotepad-specific page; older Windows versions may open the general Default Apps page. File associations change only after the user confirms them in Windows. There is no supported bulk-setting API for this editor on Windows 10/11; the guide does not bypass UserChoice protection, simulate confirmations, or promise a one-click change for every extension. See Microsoft's [current settings integration](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings) and [deprecated bulk API](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationassociationregistration-setappasdefaultall).
 
 Preferences are written to a flushed temporary file and atomically replaced. A failed write preserves the previous settings and is reported in the app; closing after a preference failure requires confirmation. These preferences are separate from document and recovery data.
+
+Toolbar actions use antialiased 18-pixel Windows icons, a 36-pixel button grid, and a 36-pixel title bar, scaled for DPI. Segoe Fluent Icons is preferred, with Segoe MDL2 Assets on older Windows and vector fallback if the required glyphs are unavailable. No fonts are downloaded or bundled. The centered title uses a separate 11-point Segoe UI font; document font and size preferences are unchanged. High-contrast hover states use Windows highlight colors. Repeated appearance changes have a GDI-resource regression check.
 
 Windows merge preference changes under a shared write lock: an older window does not overwrite unrelated changes made in another window. Explicit changes to the same preference use the last successful save. Clearing recent history invalidates older windows' pending history and reading positions, so closing them does not restore the cleared list. A successful save refreshes that window's preferences and history baseline.
 

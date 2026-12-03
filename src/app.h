@@ -27,6 +27,7 @@ class App {
     static LRESULT CALLBACK comboProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id,
                                       DWORD_PTR data);
     static INT_PTR CALLBACK settingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    static INT_PTR CALLBACK defaultsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK dialogEditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
                                            UINT_PTR id, DWORD_PTR data);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
@@ -48,6 +49,9 @@ class App {
     INT_PTR dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     bool persistSettings();
     void defaultApps();
+    void openDefaultSettings();
+    void refreshDefaultApps();
+    void layoutDefaultApps();
     void offerDefaultApps();
     void showMenu(HMENU menu, HWND anchor);
     void open(const std::filesystem::path &path);
@@ -77,9 +81,13 @@ class App {
     HWND editor_ = nullptr;
     HWND findDialog_ = nullptr;
     HWND settingsWindow_ = nullptr;
+    HWND defaultsWindow_ = nullptr;
     HWND tooltip_ = nullptr;
     HMODULE richEdit_ = nullptr;
     HFONT uiFont_ = nullptr;
+    HFONT titleFont_ = nullptr;
+    HFONT iconFont_ = nullptr;
+    HFONT windowIconFont_ = nullptr;
     HBRUSH backgroundBrush_ = nullptr;
     HBRUSH surfaceBrush_ = nullptr;
     HBRUSH panelBrush_ = nullptr;

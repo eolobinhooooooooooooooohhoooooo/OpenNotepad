@@ -12,6 +12,20 @@ struct RecentFile {
     long position = 0;
 };
 
+enum class AssociationAdvice {
+    Recommended,
+    Optional,
+    Spreadsheet
+};
+
+struct FileAssociation {
+    const wchar_t *extension;
+    const wchar_t *description;
+    AssociationAdvice advice;
+    std::wstring currentApp;
+    bool isDefault = false;
+};
+
 struct Settings {
     static constexpr int defaultFontSize = 12;
     std::wstring font = L"Segoe UI";
@@ -26,6 +40,7 @@ struct Settings {
 
     static std::filesystem::path dataDirectory();
     static bool hasDefaultAssociation();
+    static std::vector<FileAssociation> fileAssociations();
     static std::vector<std::wstring> fontNames();
 
     static Settings load();

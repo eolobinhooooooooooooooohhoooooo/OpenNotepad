@@ -372,6 +372,41 @@ void multiWindowPreferences(const std::filesystem::path &folder) {
     SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr);
 }
 
+void associationRecommendations() {
+    const auto associations = onp::Settings::fileAssociations();
+    check(associations.size() == 14, "The default-file guide lost a supported file type.");
+    size_t recommended = 0, optional = 0, tables = 0;
+    bool anyDefault = false;
+    std::vector<std::wstring> seen;
+    for (const auto &association : associations) {
+        const std::wstring extension = association.extension;
+        check(!extension.empty() && extension.front() == L'.' && extension.find(L':') == std::wstring::npos,
+              "The default-file guide includes a link protocol or invalid extension.");
+        check(std::find(seen.begin(), seen.end(), extension) == seen.end(),
+              "The default-file guide includes a duplicate extension.");
+        seen.push_back(extension);
+        check(association.description[0] && !association.currentApp.empty(),
+              "An association is missing its description or current default status.");
+        anyDefault = anyDefault || association.isDefault;
+        if (association.advice == onp::AssociationAdvice::Recommended) {
+            ++recommended;
+            check(extension == L".txt" || extension == L".text" || extension == L".log" ||
+                      extension == L".md" || extension == L".markdown",
+                  "A nonrecommended format was promoted to an everyday text default.");
+        } else if (association.advice == onp::AssociationAdvice::Spreadsheet) {
+            ++tables;
+            check(extension == L".csv" || extension == L".tsv",
+                  "The spreadsheet recommendation includes a nontabular format.");
+        } else {
+            ++optional;
+        }
+    }
+    check(recommended == 5 && optional == 7 && tables == 2,
+          "Recommended, optional, and spreadsheet formats were classified incorrectly.");
+    check(onp::Settings::hasDefaultAssociation() == anyDefault,
+          "First-launch default detection disagrees with the default-file guide.");
+}
+
 void concurrentReaders(const std::filesystem::path &folder) {
     const auto path = folder / L"concurrent.txt";
     onp::Document document;
@@ -418,6 +453,7 @@ int main() {
         installedFonts(sandbox.path);
         preferences(sandbox.path);
         multiWindowPreferences(sandbox.path);
+        associationRecommendations();
         concurrentReaders(sandbox.path);
         std::cout << checks << " checks passed.\n";
         return 0;

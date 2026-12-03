@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cwctype>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -21,7 +22,8 @@ namespace onp {
 namespace {
 
 constexpr wchar_t windowClass[] = L"OpenNotepad.MainWindow";
-constexpr int toolbarHeight = 34;
+constexpr int toolbarHeight = 36;
+constexpr int toolbarButtonWidth = 36;
 constexpr int statusHeight = 22;
 constexpr wchar_t fileFilter[] = L"Text "
                                  L"documents\0*.txt;*.text;*.log;*.md;*.markdown;*.csv;*.tsv;*.ini;*.cfg;*."
@@ -50,6 +52,36 @@ HFONT font(int size, int dpi) {
                        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
 
+HFONT iconFont(int size, int dpi) {
+    const auto dc = GetDC(nullptr);
+    if (!dc)
+        return nullptr;
+    constexpr wchar_t glyphs[] = L"\xE7C3\xE8E5\xE736\xE718\xE74E\xE7A7\xE7A6\xE713\xE921\xE922\xE923\xE8BB";
+    for (const auto face : {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}) {
+        const auto candidate = CreateFontW(-MulDiv(size, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                           ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+        if (!candidate)
+            continue;
+        const auto previous = SelectObject(dc, candidate);
+        wchar_t actual[LF_FACESIZE]{};
+        std::array<WORD, std::size(glyphs) - 1> indices{};
+        const bool usable =
+            GetTextFaceW(dc, LF_FACESIZE, actual) && _wcsicmp(actual, face) == 0 &&
+            GetGlyphIndicesW(dc, glyphs, static_cast<int>(indices.size()), indices.data(),
+                             GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR &&
+            std::none_of(indices.begin(), indices.end(), [](WORD index) { return index == 0xFFFF; });
+        SelectObject(dc, previous);
+        if (usable) {
+            ReleaseDC(nullptr, dc);
+            return candidate;
+        }
+        DeleteObject(candidate);
+    }
+    ReleaseDC(nullptr, dc);
+    return nullptr;
+}
+
 struct FlagScope {
     bool &flag;
     bool previous;
@@ -75,6 +107,12 @@ App::~App() {
         DestroyAcceleratorTable(accelerators_);
     if (uiFont_)
         DeleteObject(uiFont_);
+    if (titleFont_)
+        DeleteObject(titleFont_);
+    if (iconFont_)
+        DeleteObject(iconFont_);
+    if (windowIconFont_)
+        DeleteObject(windowIconFont_);
     if (backgroundBrush_)
         DeleteObject(backgroundBrush_);
     if (surfaceBrush_)
@@ -90,7 +128,7 @@ int App::px(int value) const {
 }
 
 int App::run(int show, const std::filesystem::path &initialFile) {
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&controls);
     richEdit_ = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!richEdit_) {
@@ -147,6 +185,8 @@ int App::run(int show, const std::filesystem::path &initialFile) {
         offerDefaultApps();
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (defaultsWindow_ && IsDialogMessageW(defaultsWindow_, &message))
+            continue;
         if (settingsWindow_ && IsDialogMessageW(settingsWindow_, &message))
             continue;
         if (findDialog_ && IsDialogMessageW(findDialog_, &message))
@@ -400,6 +440,8 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         if (discard)
             discardDraft();
+        if (defaultsWindow_)
+            DestroyWindow(defaultsWindow_);
         if (findDialog_)
             DestroyWindow(findDialog_);
         if (settingsWindow_)
@@ -465,7 +507,7 @@ void App::updateColors() {
     highContrast_ = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
     background_ = highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(32, 32, 32);
     surface_ = background_;
-    foreground_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(225, 229, 235);
+    foreground_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(235, 235, 235);
     muted_ = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(157, 166, 181);
     accent_ = highContrast_ ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(95, 190, 235);
     if (backgroundBrush_)
@@ -486,6 +528,15 @@ void App::applyAppearance() {
     if (uiFont_)
         DeleteObject(uiFont_);
     uiFont_ = font(10, dpi_);
+    if (titleFont_)
+        DeleteObject(titleFont_);
+    if (iconFont_)
+        DeleteObject(iconFont_);
+    if (windowIconFont_)
+        DeleteObject(windowIconFont_);
+    titleFont_ = font(11, dpi_);
+    iconFont_ = iconFont(18, dpi_);
+    windowIconFont_ = iconFont(10, dpi_);
     for (const auto button : buttons_) {
         SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont_), TRUE);
     }
@@ -516,6 +567,8 @@ void App::applyAppearance() {
         themeDialog(findDialog_);
     if (settingsWindow_)
         themeDialog(settingsWindow_);
+    if (defaultsWindow_)
+        themeDialog(defaultsWindow_);
 }
 
 void App::layout() {
@@ -529,13 +582,9 @@ void App::layout() {
     const auto place = [&](int id, int x, int w) {
         MoveWindow(GetDlgItem(window_, id), x, 0, px(w), px(toolbarHeight), TRUE);
     };
-    place(File, 0, 32);
-    place(Open, px(32), 32);
-    place(Reading, px(64), 32);
-    place(Pin, px(96), 32);
-    place(Save, px(128), 32);
-    place(Undo, px(160), 32);
-    place(Redo, px(192), 32);
+    int action = 0;
+    for (const int id : {File, Open, Reading, Pin, Save, Undo, Redo})
+        place(id, px(action++ * toolbarButtonWidth), toolbarButtonWidth);
     place(Preferences, width - px(174), 36);
     place(Minimize, width - px(138), 46);
     place(Maximize, width - px(92), 46);
@@ -568,6 +617,7 @@ void App::layout() {
 void App::paint() {
     PAINTSTRUCT paint{};
     const HDC dc = BeginPaint(window_, &paint);
+    const int saved = SaveDC(dc);
     RECT client{};
     GetClientRect(window_, &client);
     FillRect(dc, &client, backgroundBrush_);
@@ -577,19 +627,18 @@ void App::paint() {
     FillRect(dc, &divider, dividerBrush);
     divider = {0, client.bottom - px(statusHeight), client.right, client.bottom - px(statusHeight) + 1};
     FillRect(dc, &divider, dividerBrush);
-    SelectObject(dc, uiFont_);
-    RECT title{px(232), 0, client.right - px(182), px(toolbarHeight)};
+    SelectObject(dc, titleFont_ ? titleFont_ : uiFont_);
+    RECT title{px(7 * toolbarButtonWidth + 8), 0, client.right - px(182), px(toolbarHeight)};
     const int half = std::min(client.right / 2 - title.left, title.right - client.right / 2);
     if (half >= px(40)) {
         title.left = client.right / 2 - half;
         title.right = client.right / 2 + half;
     }
     SetTextColor(dc, foreground_);
-    auto titleText = caption();
-    if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_)
-        titleText += L" *";
+    const auto titleText = controlText(window_);
     DrawTextW(dc, titleText.c_str(), -1, &title,
               DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, uiFont_);
     SetTextColor(dc, muted_);
     for (const auto &part : statusParts_) {
         RECT line{part.first.left, part.first.top + 1, part.first.left + 1, part.first.bottom};
@@ -600,6 +649,7 @@ void App::paint() {
                   DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     DeleteObject(dividerBrush);
+    RestoreDC(dc, saved);
     EndPaint(window_, &paint);
 }
 
@@ -665,16 +715,28 @@ void App::layoutStatus() {
 }
 
 void App::drawButton(const DRAWITEMSTRUCT &item) {
+    const int saved = SaveDC(item.hDC);
     FillRect(item.hDC, &item.rcItem, backgroundBrush_);
     const bool active = (item.CtlID == Reading && reading_) || (item.CtlID == Pin && pinned_);
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool hover = hovered_ == static_cast<int>(item.CtlID);
     if (pressed || hover || (highContrast_ && active)) {
-        const COLORREF fill = item.CtlID == CloseWindow && hover ? RGB(196, 62, 62)
-                              : highContrast_ && active          ? GetSysColor(COLOR_HIGHLIGHT)
-                                                                 : RGB(42, 47, 55);
+        const COLORREF fill = highContrast_                        ? GetSysColor(COLOR_HIGHLIGHT)
+                              : item.CtlID == CloseWindow && hover ? RGB(196, 43, 28)
+                              : pressed                            ? RGB(56, 56, 56)
+                                                                   : RGB(48, 48, 48);
         const HBRUSH brush = CreateSolidBrush(fill);
-        FillRect(item.hDC, &item.rcItem, brush);
+        if (!highContrast_ && item.CtlID != AutoSaveSetting && item.CtlID < Minimize) {
+            RECT hoverRect = item.rcItem;
+            InflateRect(&hoverRect, -px(3), -px(3));
+            SelectObject(item.hDC, GetStockObject(NULL_PEN));
+            const auto previous = SelectObject(item.hDC, brush);
+            RoundRect(item.hDC, hoverRect.left, hoverRect.top, hoverRect.right, hoverRect.bottom, px(6),
+                      px(6));
+            SelectObject(item.hDC, previous);
+        } else {
+            FillRect(item.hDC, &item.rcItem, brush);
+        }
         DeleteObject(brush);
     }
     RECT rule = item.rcItem;
@@ -691,11 +753,11 @@ void App::drawButton(const DRAWITEMSTRUCT &item) {
     }
     DeleteObject(divider);
     SetBkMode(item.hDC, TRANSPARENT);
-    const COLORREF ink = highContrast_
-                             ? GetSysColor(active || pressed ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
-                         : item.CtlID == CloseWindow && hover ? RGB(255, 255, 255)
-                         : active                             ? accent_
-                                                              : foreground_;
+    const COLORREF ink =
+        highContrast_ ? GetSysColor(active || pressed || hover ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
+        : item.CtlID == CloseWindow && hover ? RGB(255, 255, 255)
+        : active                             ? accent_
+                                             : foreground_;
     SelectObject(item.hDC, uiFont_);
     RECT rect = item.rcItem;
     if (item.CtlID == AutoSaveSetting) {
@@ -718,9 +780,58 @@ void App::drawButton(const DRAWITEMSTRUCT &item) {
         InflateRect(&rect, -px(4), -px(3));
         DrawFocusRect(item.hDC, &rect);
     }
+    RestoreDC(item.hDC, saved);
 }
 
 void App::drawIcon(HDC dc, int id, const RECT &rect, COLORREF color) {
+    const bool chrome = id == Minimize || id == Maximize || id == CloseWindow;
+    const auto glyphFont = chrome ? windowIconFont_ : iconFont_;
+    wchar_t glyph = 0;
+    switch (id) {
+    case File:
+        glyph = 0xE7C3;
+        break;
+    case Open:
+        glyph = 0xE8E5;
+        break;
+    case Reading:
+        glyph = 0xE736;
+        break;
+    case Pin:
+        glyph = 0xE718;
+        break;
+    case Save:
+        glyph = 0xE74E;
+        break;
+    case Undo:
+        glyph = 0xE7A7;
+        break;
+    case Redo:
+        glyph = 0xE7A6;
+        break;
+    case Preferences:
+        glyph = 0xE713;
+        break;
+    case Minimize:
+        glyph = 0xE921;
+        break;
+    case Maximize:
+        glyph = IsZoomed(window_) ? 0xE923 : 0xE922;
+        break;
+    case CloseWindow:
+        glyph = 0xE8BB;
+        break;
+    }
+    if (glyphFont && glyph) {
+        const auto previous = SelectObject(dc, glyphFont);
+        SetTextColor(dc, color);
+        SetBkMode(dc, TRANSPARENT);
+        RECT bounds = rect;
+        DrawTextW(dc, &glyph, 1, &bounds, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+        SelectObject(dc, previous);
+        return;
+    }
+    // Retain vector drawing when neither Windows icon font contains the required glyphs.
     const int cx = (rect.left + rect.right) / 2;
     const int cy = (rect.top + rect.bottom) / 2;
     const HPEN pen = CreatePen(PS_SOLID, std::max(1, px(1)), color);
@@ -949,6 +1060,13 @@ void App::themeDialog(HWND dialog) {
         GetClassNameW(child, name, 32);
         if (_wcsicmp(name, L"Edit") == 0)
             SetWindowSubclass(child, dialogEditProc, 1, reinterpret_cast<DWORD_PTR>(this));
+        if (_wcsicmp(name, WC_LISTVIEWW) == 0) {
+            ListView_SetBkColor(child, highContrast_ ? background_ : surface_);
+            ListView_SetTextBkColor(child, highContrast_ ? background_ : surface_);
+            ListView_SetTextColor(child, foreground_);
+            SetWindowTheme(ListView_GetHeader(child), highContrast_ ? nullptr : L"DarkMode_ItemsView",
+                           nullptr);
+        }
     }
     RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
@@ -1097,6 +1215,154 @@ bool App::persistSettings() {
 }
 
 void App::defaultApps() {
+    if (defaultsWindow_) {
+        ShowWindow(defaultsWindow_, SW_RESTORE);
+        SetForegroundWindow(defaultsWindow_);
+        refreshDefaultApps();
+        return;
+    }
+    defaultsWindow_ = CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_DEFAULTS), window_, defaultsProc,
+                                         reinterpret_cast<LPARAM>(this));
+    if (!defaultsWindow_) {
+        MessageBoxW(window_, L"The default file guide could not open. Windows Settings will open instead.",
+                    L"Default apps", MB_OK | MB_ICONINFORMATION);
+        openDefaultSettings();
+        return;
+    }
+    ShowWindow(defaultsWindow_, SW_SHOW);
+}
+
+void App::layoutDefaultApps() {
+    RECT client{};
+    GetClientRect(defaultsWindow_, &client);
+    const auto scale = [&](int value) { return dialogPixels(defaultsWindow_, value, dpi_); };
+    const int margin = scale(16);
+    const int width = std::max(0L, client.right - 2 * margin);
+    const int bottom = client.bottom - margin - scale(28);
+    const auto place = [&](int id, int x, int y, int w, int h) {
+        MoveWindow(GetDlgItem(defaultsWindow_, id), x, y, std::max(0, w), std::max(0, h), TRUE);
+    };
+    place(IDC_DEFAULT_INTRO, margin, margin, width, scale(36));
+    place(IDC_DEFAULT_STATUS, margin, scale(60), width, scale(20));
+    place(IDC_DEFAULT_LIST, margin, scale(88), width, bottom - scale(112) - scale(88));
+    place(IDC_DEFAULT_HINT, margin, bottom - scale(100), width, scale(48));
+    place(IDC_DEFAULT_OPTIONAL, margin, bottom - scale(36), width, scale(24));
+    place(IDC_DEFAULT_WINDOWS, client.right - margin - scale(368), bottom, scale(184), scale(28));
+    place(IDC_DEFAULT_REFRESH, client.right - margin - scale(176), bottom, scale(88), scale(28));
+    place(IDCANCEL, client.right - margin - scale(80), bottom, scale(80), scale(28));
+    const auto list = GetDlgItem(defaultsWindow_, IDC_DEFAULT_LIST);
+    ListView_SetColumnWidth(list, 0, scale(64));
+    ListView_SetColumnWidth(list, 1, scale(124));
+    ListView_SetColumnWidth(list, 2, std::max(scale(80), width - scale(320)));
+    ListView_SetColumnWidth(list, 3, scale(104));
+}
+
+void App::refreshDefaultApps() {
+    const auto list = GetDlgItem(defaultsWindow_, IDC_DEFAULT_LIST);
+    const bool optional = IsDlgButtonChecked(defaultsWindow_, IDC_DEFAULT_OPTIONAL) == BST_CHECKED;
+    const auto associations = Settings::fileAssociations();
+    size_t recommended = 0, selected = 0;
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(list);
+    for (const auto &association : associations) {
+        const bool suggested = association.advice == AssociationAdvice::Recommended;
+        if (suggested) {
+            ++recommended;
+            if (association.isDefault)
+                ++selected;
+        }
+        if (!suggested && !optional)
+            continue;
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = ListView_GetItemCount(list);
+        item.pszText = const_cast<LPWSTR>(association.extension);
+        const int row = ListView_InsertItem(list, &item);
+        const wchar_t *advice = suggested                                              ? L"Recommended"
+                                : association.advice == AssociationAdvice::Spreadsheet ? L"Spreadsheet"
+                                                                                       : L"Optional";
+        ListView_SetItemText(list, row, 1, const_cast<LPWSTR>(advice));
+        ListView_SetItemText(list, row, 2, const_cast<LPWSTR>(association.currentApp.c_str()));
+        ListView_SetItemText(list, row, 3,
+                             const_cast<LPWSTR>(association.isDefault ? L"Already set" : L"Your choice"));
+    }
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+    const auto status = std::to_wstring(selected) + L" of " + std::to_wstring(recommended) +
+                        L" recommended file types currently use OpenNotepad";
+    SetDlgItemTextW(defaultsWindow_, IDC_DEFAULT_STATUS, status.c_str());
+}
+
+INT_PTR CALLBACK App::defaultsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto app = reinterpret_cast<App *>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (message == WM_INITDIALOG) {
+        app = reinterpret_cast<App *>(lParam);
+        app->defaultsWindow_ = dialog;
+        SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(app));
+        const auto list = GetDlgItem(dialog, IDC_DEFAULT_LIST);
+        ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        const wchar_t *titles[]{L"Type", L"Recommendation", L"Current default", L"Status"};
+        for (int i = 0; i < 4; ++i) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT;
+            column.pszText = const_cast<LPWSTR>(titles[i]);
+            ListView_InsertColumn(list, i, &column);
+        }
+        RECT parent{}, bounds{};
+        GetWindowRect(app->window_, &parent);
+        GetWindowRect(dialog, &bounds);
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(app->window_, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto width = std::min(bounds.right - bounds.left, monitor.rcWork.right - monitor.rcWork.left);
+        const auto height = std::min(bounds.bottom - bounds.top, monitor.rcWork.bottom - monitor.rcWork.top);
+        const auto x = std::clamp(parent.left + (parent.right - parent.left - width) / 2, monitor.rcWork.left,
+                                  monitor.rcWork.right - width);
+        const auto y = std::clamp(parent.top + (parent.bottom - parent.top - height) / 2, monitor.rcWork.top,
+                                  monitor.rcWork.bottom - height);
+        SetWindowPos(dialog, nullptr, x, y, width, height, SWP_NOZORDER);
+        app->themeDialog(dialog);
+        app->layoutDefaultApps();
+        app->refreshDefaultApps();
+        return TRUE;
+    }
+    if (!app)
+        return FALSE;
+    if (message == WM_SIZE) {
+        app->layoutDefaultApps();
+        return TRUE;
+    }
+    if (message == WM_GETMINMAXINFO) {
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(dialog, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto info = reinterpret_cast<MINMAXINFO *>(lParam);
+        info->ptMinTrackSize = {
+            std::min<LONG>(dialogPixels(dialog, 600, app->dpi_), monitor.rcWork.right - monitor.rcWork.left),
+            std::min<LONG>(dialogPixels(dialog, 460, app->dpi_), monitor.rcWork.bottom - monitor.rcWork.top)};
+        return TRUE;
+    }
+    if (message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE)
+        app->refreshDefaultApps();
+    if (message == WM_COMMAND) {
+        if (LOWORD(wParam) == IDC_DEFAULT_WINDOWS) {
+            app->openDefaultSettings();
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDC_DEFAULT_REFRESH || LOWORD(wParam) == IDC_DEFAULT_OPTIONAL) {
+            app->refreshDefaultApps();
+            return TRUE;
+        }
+    }
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
+        DestroyWindow(dialog);
+        SetFocus(app->editor_);
+        return TRUE;
+    }
+    if (message == WM_NCDESTROY)
+        app->defaultsWindow_ = nullptr;
+    return app->dialogMessage(dialog, message, wParam, lParam);
+}
+
+void App::openDefaultSettings() {
     auto result = reinterpret_cast<INT_PTR>(
         ShellExecuteW(window_, L"open", L"ms-settings:defaultapps?registeredAppUser=OpenNotepad", nullptr,
                       nullptr, SW_SHOWNORMAL));
@@ -1124,10 +1390,11 @@ void App::offerDefaultApps() {
         FlagScope deciding(manualSaving_);
         choice =
             MessageBoxW(window_,
-                        L"Would you like to choose OpenNotepad for .txt, .md, .log, .csv, and .ini files?\n\n"
-                        L"Windows will ask you to confirm your choices. You can change this later from File "
+                        L"Review recommended defaults for .txt, .text, .log, .md, and .markdown files?\n\n"
+                        L"Windows confirms each change. Configuration files are optional; CSV/TSV are best "
+                        L"kept with a spreadsheet. You can return later from File "
                         L"> Default apps.\n\n"
-                        L"Open Windows Settings now?",
+                        L"Open the default file guide now?",
                         L"Make OpenNotepad your default?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
     }
     if (choice == IDYES)
