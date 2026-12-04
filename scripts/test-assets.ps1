@@ -54,7 +54,9 @@ try {
     Reset-Fixture
     [IO.File]::WriteAllText((Join-Path $folder 'extra.txt'), 'This must never be published.')
     Assert-Rejected 'unexpected publishable file'
-    Remove-Item -LiteralPath (Join-Path $folder 'extra.txt')
+    [IO.File]::SetAttributes((Join-Path $folder 'extra.txt'), [IO.FileAttributes]::Hidden)
+    Assert-Rejected 'unexpected hidden file'
+    Remove-Item -LiteralPath (Join-Path $folder 'extra.txt') -Force
     Reset-Fixture
     Remove-Item -LiteralPath $manifest
     Assert-Rejected 'missing manifest'

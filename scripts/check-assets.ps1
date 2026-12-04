@@ -35,7 +35,7 @@ foreach ($name in $expected) {
     if (!$seen.Contains($name)) { throw "Required release asset is missing: $name" }
 }
 $allowed = $expected + 'SHA256SUMS.txt'
-$files = @(Get-ChildItem -LiteralPath $Directory -File)
+$files = @(Get-ChildItem -LiteralPath $Directory -File -Force)
 if ($files.Count -ne $allowed.Count -or @($files | Where-Object { $allowed -cnotcontains $_.Name }).Count) {
     throw 'Unexpected files in the release asset directory.'
 }
