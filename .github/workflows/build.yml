@@ -22,7 +22,7 @@ jobs:
         run: |
           ./scripts/audit-repository.ps1
           ./scripts/check-version.ps1
-      - run: cmake --preset ${{ matrix.arch }}
+      - run: cmake --preset ${{ matrix.arch }} -DOPENNOTEPAD_ANALYZE=${{ matrix.arch == 'x64' && 'ON' || 'OFF' }}
       - run: cmake --build --preset ${{ matrix.arch }} --parallel
       - if: matrix.arch != 'arm64'
         run: ctest --preset ${{ matrix.arch }}

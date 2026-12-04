@@ -108,6 +108,7 @@ class App {
     ScrollAnimation scroll_;
     POINT scrollApplied_{};
     int scrollDirection_ = 0;
+    int zoomWheelRemainder_ = 0;
     bool adjustingScroll_ = false;
     bool systemAnimations_ = true;
     std::wstring saveState_;

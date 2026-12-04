@@ -713,6 +713,94 @@ void smoothScrolling(const std::wstring &executable) {
           "Smooth scrolling wrote to the document on disk.");
 }
 
+void edgeCases(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Literal text.txt";
+    const std::wstring literal = L"{\\rtf1\\ansi This must remain literal text, not formatted RTF.}";
+    onp::Document document;
+    document.save(path, literal);
+    test.start(executable, path);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == literal; }),
+          "Opening plain text interpreted an RTF-looking prefix instead of preserving literal characters.");
+    SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    const auto fontSize = [&] {
+        CHARFORMAT2W format{};
+        format.cbSize = sizeof(format);
+        const auto memory = VirtualAllocEx(test.process.hProcess, nullptr, sizeof(format),
+                                           MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!memory)
+            throw std::runtime_error("Could not allocate the font-size fixture.");
+        const bool written =
+            WriteProcessMemory(test.process.hProcess, memory, &format, sizeof(format), nullptr) != FALSE;
+        if (written)
+            SendMessageW(editor, EM_GETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(memory));
+        const bool read =
+            written && ReadProcessMemory(test.process.hProcess, memory, &format, sizeof(format), nullptr);
+        VirtualFreeEx(test.process.hProcess, memory, 0, MEM_RELEASE);
+        if (!read)
+            throw std::runtime_error("Could not read the font-size fixture.");
+        return format.yHeight;
+    };
+    const auto wheel = [&](int delta) {
+        SendMessageW(editor, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, static_cast<WORD>(delta)), 0);
+    };
+    const auto initial = fontSize();
+    wheel(0);
+    check(fontSize() == initial, "A zero-delta Ctrl+wheel event changed the font size.");
+    for (int i = 0; i < 3; ++i)
+        wheel(WHEEL_DELTA / 4);
+    check(fontSize() == initial, "Precision Ctrl+wheel zoomed before accumulating one wheel notch.");
+    wheel(WHEEL_DELTA / 4);
+    check(fontSize() == initial + 20, "Precision Ctrl+wheel lost its accumulated zoom notch.");
+    wheel(-2 * WHEEL_DELTA);
+    check(fontSize() == initial - 20, "A multi-notch Ctrl+wheel event lost part of its zoom distance.");
+    wheel(WHEEL_DELTA);
+    wheel(WHEEL_DELTA / 2);
+    SendMessageW(editor, WM_KEYUP, VK_CONTROL, 0);
+    wheel(WHEEL_DELTA / 2);
+    check(fontSize() == initial, "Releasing Ctrl retained a partial zoom from a previous gesture.");
+    wheel(WHEEL_DELTA / 2);
+    check(fontSize() == initial + 20, "A new precision zoom gesture did not accumulate correctly.");
+    wheel(-WHEEL_DELTA);
+    const std::wstring wide(2000, L'W');
+    SendMessageW(editor, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(wide.c_str()));
+    SendMessageW(window, WM_COMMAND, onp::Wrap, 0);
+    check(waitFor([&] { return (GetWindowLongPtrW(editor, GWL_STYLE) & WS_HSCROLL) != 0; }),
+          "Disabling word wrap did not expose a horizontal scrollbar for a long line.");
+    RemoteScrollPoint scroll(test.process.hProcess);
+    SendMessageW(editor, WM_HSCROLL, SB_RIGHT, 0);
+    check(scroll.get(editor).x > 0, "The horizontal scrollbar cannot reach off-screen text.");
+    SendMessageW(window, WM_COMMAND, onp::Wrap, 0);
+    check((GetWindowLongPtrW(editor, GWL_STYLE) & WS_HSCROLL) == 0,
+          "Enabling word wrap left an unnecessary horizontal scrollbar visible.");
+    check(text(editor) == wide && onp::Document::open(path).text == literal,
+          "Changing zoom or word wrap altered document text or wrote to the original file.");
+    document.save(path, L"External update");
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        PostMessageW(window, WM_COMMAND, onp::Save, 0);
+        HWND conflict = nullptr;
+        check(waitFor([&] {
+                  conflict = dialogFor(test.process.dwProcessId, L"File changed");
+                  return conflict != nullptr;
+              }),
+              "Saving an external conflict did not offer a separate copy.");
+        SendMessageW(conflict, WM_COMMAND, IDNO, 0);
+        HWND picker = nullptr;
+        check(waitFor([&] {
+                  picker = dialogFor(test.process.dwProcessId, L"Save As");
+                  return picker && IsWindowEnabled(GetDlgItem(picker, IDCANCEL));
+              }),
+              "Choosing a separate copy did not open Save As.");
+        PostMessageW(GetDlgItem(picker, IDCANCEL), BM_CLICK, 0, 0);
+        check(waitFor([&] { return !IsWindow(picker); }) && text(editor) == wide &&
+                  onp::Document::open(path).text == L"External update",
+              "Cancelling a conflict's Save As lost unsaved text or overwrote the external edit.");
+    }
+}
+
 void defaultsGuide(const std::wstring &executable) {
     TestProcess test;
     const auto before = onp::Settings::fileAssociations();
@@ -906,11 +994,15 @@ void dialogs(const std::wstring &executable) {
 int wmain(int argc, wchar_t **argv) {
     if (argc != 2 &&
         (argc != 3 || (wcscmp(argv[2], L"--dialogs") != 0 && wcscmp(argv[2], L"--failures") != 0 &&
-                       wcscmp(argv[2], L"--defaults") != 0 && wcscmp(argv[2], L"--scroll") != 0)))
+                       wcscmp(argv[2], L"--defaults") != 0 && wcscmp(argv[2], L"--scroll") != 0 &&
+                       wcscmp(argv[2], L"--edges") != 0)))
         return 2;
     try {
         if (argc == 3) {
-            if (wcscmp(argv[2], L"--scroll") == 0) {
+            if (wcscmp(argv[2], L"--edges") == 0) {
+                edgeCases(argv[1]);
+                std::cout << checks << " edge-case checks passed.\n";
+            } else if (wcscmp(argv[2], L"--scroll") == 0) {
                 smoothScrolling(argv[1]);
                 std::cout << checks << " smooth-scroll checks passed.\n";
             } else if (wcscmp(argv[2], L"--defaults") == 0) {

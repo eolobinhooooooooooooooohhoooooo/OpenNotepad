@@ -632,8 +632,8 @@ void App::createControls() {
         SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tip));
     }
     editor_ = CreateWindowExW(0, MSFTEDIT_CLASS, L"",
-                              WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_NOHIDESEL |
-                                  ES_WANTRETURN,
+                              WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE |
+                                  ES_NOHIDESEL | ES_WANTRETURN,
                               0, 0, 0, 0, window_, reinterpret_cast<HMENU>(100), instance_, nullptr);
     if (!editor_)
         throw std::runtime_error("The text editor could not be created.");
@@ -1980,7 +1980,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.5\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.6\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"
@@ -2142,7 +2142,7 @@ void App::chooseOpen() {
     if (!confirmDiscard())
         return;
     FlagScope choosing(manualSaving_);
-    std::array<wchar_t, 32768> path{};
+    std::vector<wchar_t> path(32768);
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = window_;
@@ -2164,35 +2164,40 @@ bool App::save(bool saveAs) {
 bool App::saveDocument(bool saveAs) {
     auto target = document_.path;
     bool overwriteExternal = false;
-    if (saveAs || target.empty()) {
-        std::array<wchar_t, 32768> path{};
-        const auto name = target.empty() ? L"Untitled.txt" : target.filename().wstring();
-        wcsncpy_s(path.data(), path.size(), name.c_str(), _TRUNCATE);
-        OPENFILENAMEW dialog{};
-        dialog.lStructSize = sizeof(dialog);
-        dialog.hwndOwner = window_;
-        dialog.lpstrFilter = fileFilter;
-        dialog.lpstrFile = path.data();
-        dialog.nMaxFile = static_cast<DWORD>(path.size());
-        dialog.lpstrDefExt = L"txt";
-        dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
-        if (!GetSaveFileNameW(&dialog))
-            return false;
-        target = path.data();
-    }
-    if (!document_.path.empty() &&
-        _wcsicmp(std::filesystem::absolute(target).c_str(), document_.path.c_str()) == 0 &&
-        document_.changedOnDisk()) {
-        const int choice = showMessage(
-            window_,
-            L"This file changed outside OpenNotepad.\n\n"
-            L"Overwrite it with your text? Choose No to save a separate copy, or Cancel to return.",
-            L"File changed", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
-        if (choice == IDCANCEL)
-            return false;
-        if (choice == IDNO)
-            return saveDocument(true);
-        overwriteExternal = true;
+    for (;;) {
+        if (saveAs || target.empty()) {
+            std::vector<wchar_t> path(32768);
+            const auto name = target.empty() ? L"Untitled.txt" : target.filename().wstring();
+            wcsncpy_s(path.data(), path.size(), name.c_str(), _TRUNCATE);
+            OPENFILENAMEW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = window_;
+            dialog.lpstrFilter = fileFilter;
+            dialog.lpstrFile = path.data();
+            dialog.nMaxFile = static_cast<DWORD>(path.size());
+            dialog.lpstrDefExt = L"txt";
+            dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+            if (!GetSaveFileNameW(&dialog))
+                return false;
+            target = path.data();
+        }
+        if (!document_.path.empty() &&
+            _wcsicmp(std::filesystem::absolute(target).c_str(), document_.path.c_str()) == 0 &&
+            document_.changedOnDisk()) {
+            const int choice = showMessage(
+                window_,
+                L"This file changed outside OpenNotepad.\n\n"
+                L"Overwrite it with your text? Choose No to save a separate copy, or Cancel to return.",
+                L"File changed", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+            if (choice == IDCANCEL)
+                return false;
+            if (choice == IDNO) {
+                saveAs = true;
+                continue;
+            }
+            overwriteExternal = true;
+        }
+        break;
     }
     try {
         const auto text = editorText();
@@ -2420,10 +2425,17 @@ LRESULT CALLBACK App::editProc(HWND window, UINT message, WPARAM wParam, LPARAM 
     auto &app = *reinterpret_cast<App *>(data);
     if (message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL)) {
         app.stopSmoothScroll();
-        app.zoom(GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1 : -1);
+        app.zoomWheelRemainder_ += GET_WHEEL_DELTA_WPARAM(wParam);
+        const int notches = app.zoomWheelRemainder_ / WHEEL_DELTA;
+        app.zoomWheelRemainder_ %= WHEEL_DELTA;
+        if (notches)
+            app.zoom(notches);
         return 0;
     }
+    if (message == WM_KILLFOCUS || (message == WM_KEYUP && wParam == VK_CONTROL))
+        app.zoomWheelRemainder_ = 0;
     if (message == WM_MOUSEWHEEL) {
+        app.zoomWheelRemainder_ = 0;
         if (app.smoothWheel(wParam))
             return 0;
         app.stopSmoothScroll();

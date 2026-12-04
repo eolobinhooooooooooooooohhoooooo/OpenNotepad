@@ -14,6 +14,8 @@ ctest --preset x64
 
 Use the `x86` and `arm64` presets for other architectures. ARM64 tests must run on ARM64 Windows, not an x64 machine. Runtime libraries are linked statically; do not add an end-user dependency without discussion.
 
+Configure with `cmake --preset x64 -DOPENNOTEPAD_ANALYZE=ON` to run MSVC static analysis on application sources. x64 CI enables it, with warnings treated as errors. Use `-DOPENNOTEPAD_ANALYZE=OFF` to restore the normal local build. The test suites cover document formats, preferences, recovery, UI/dialogs, failure paths, default-app guidance, scrolling, and input edge cases.
+
 Before opening a pull request:
 
 - Run the tests and keep `/W4 /WX` builds clean.

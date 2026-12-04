@@ -43,10 +43,11 @@ struct SettingsWriteLock {
 
 std::wstring value(const std::filesystem::path &file, const wchar_t *section, const wchar_t *key,
                    const wchar_t *fallback = L"") {
-    std::array<wchar_t, 32768> buffer{};
-    GetPrivateProfileStringW(section, key, fallback, buffer.data(), static_cast<DWORD>(buffer.size()),
-                             file.c_str());
-    return buffer.data();
+    std::wstring buffer(32768, L'\0');
+    const auto length = GetPrivateProfileStringW(section, key, fallback, buffer.data(),
+                                                 static_cast<DWORD>(buffer.size()), file.c_str());
+    buffer.resize(length);
+    return buffer;
 }
 
 int number(const std::filesystem::path &file, const wchar_t *key, int fallback, int low, int high) {
