@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cwctype>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <utility>
@@ -81,6 +82,124 @@ HFONT iconFont(int size, int dpi) {
     }
     ReleaseDC(nullptr, dc);
     return nullptr;
+}
+
+// One optical weight and grid for all app actions. Supersampling keeps rounded strokes
+// smooth at 100% DPI without loading icon packs, fonts, or a graphics runtime.
+bool toolbarIcon(HDC dc, int id, const RECT &rect, COLORREF ink, int dpi) {
+    if (id != File && id != Open && id != Reading && id != Pin && id != Save && id != Undo && id != Redo &&
+        id != Preferences)
+        return false;
+    const int size = MulDiv(24, dpi, 96);
+    const int resolution = size * 4;
+    const auto memory = CreateCompatibleDC(dc);
+    const auto bitmap = CreateCompatibleBitmap(dc, resolution, resolution);
+    const int x = (rect.left + rect.right - size) / 2;
+    const int y = (rect.top + rect.bottom - size) / 2;
+    const auto background = CreateSolidBrush(GetPixel(dc, x + size / 2, y + size / 2));
+    LOGBRUSH brush{BS_SOLID, ink, 0};
+    const auto pen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                                  std::max(1, MulDiv(7, dpi, 96)), &brush, 0, nullptr);
+    if (!memory || !bitmap || !background || !pen) {
+        if (pen)
+            DeleteObject(pen);
+        if (background)
+            DeleteObject(background);
+        if (bitmap)
+            DeleteObject(bitmap);
+        if (memory)
+            DeleteDC(memory);
+        return false;
+    }
+    const auto oldBitmap = SelectObject(memory, bitmap);
+    RECT canvas{0, 0, resolution, resolution};
+    FillRect(memory, &canvas, background);
+    const auto oldPen = SelectObject(memory, pen);
+    const auto oldBrush = SelectObject(memory, GetStockObject(HOLLOW_BRUSH));
+    const auto unit = [&](int value) { return MulDiv(value, resolution, 24); };
+    const auto line = [&](int x1, int y1, int x2, int y2) {
+        MoveToEx(memory, unit(x1), unit(y1), nullptr);
+        LineTo(memory, unit(x2), unit(y2));
+    };
+    const auto path = [&](std::initializer_list<POINT> points) {
+        bool first = true;
+        for (const auto point : points) {
+            if (first)
+                MoveToEx(memory, unit(point.x), unit(point.y), nullptr);
+            else
+                LineTo(memory, unit(point.x), unit(point.y));
+            first = false;
+        }
+    };
+    switch (id) {
+    case File:
+        path({{13, 3}, {5, 3}, {5, 21}, {19, 21}, {19, 9}, {13, 3}, {13, 9}, {19, 9}});
+        line(8, 13, 15, 13);
+        line(8, 17, 13, 17);
+        break;
+    case Open:
+        path({{3, 9}, {3, 5}, {9, 5}, {12, 8}, {21, 8}, {21, 20}, {3, 20}, {3, 9}, {21, 9}});
+        break;
+    case Reading:
+        path({{12, 6},
+              {9, 4},
+              {3, 4},
+              {3, 19},
+              {9, 19},
+              {12, 21},
+              {15, 19},
+              {21, 19},
+              {21, 4},
+              {15, 4},
+              {12, 6},
+              {12, 21}});
+        break;
+    case Pin:
+        path({{8, 3}, {16, 3}, {15, 6}, {15, 11}, {18, 14}, {6, 14}, {9, 11}, {9, 6}, {8, 3}});
+        line(12, 14, 12, 21);
+        break;
+    case Save:
+        path({{4, 3}, {17, 3}, {21, 7}, {21, 21}, {3, 21}, {3, 3}, {4, 3}});
+        path({{7, 3}, {7, 9}, {16, 9}, {16, 3}});
+        path({{7, 21}, {7, 14}, {17, 14}, {17, 21}});
+        break;
+    case Undo:
+    case Redo: {
+        const auto mirror = [&](int value) { return id == Undo ? value : 24 - value; };
+        const POINT curve[]{{unit(mirror(4)), unit(8)},
+                            {unit(mirror(20)), unit(5)},
+                            {unit(mirror(24)), unit(19)},
+                            {unit(mirror(12)), unit(20)}};
+        PolyBezier(memory, curve, 4);
+        path({{mirror(9), 3}, {mirror(4), 8}, {mirror(9), 13}});
+        break;
+    }
+    case Preferences:
+        // Three sliders stay legible at small sizes, unlike a crowded tiny gear.
+        line(4, 6, 8, 6);
+        line(14, 6, 20, 6);
+        line(4, 12, 13, 12);
+        line(19, 12, 20, 12);
+        line(4, 18, 5, 18);
+        line(11, 18, 20, 18);
+        for (const POINT center : {POINT{11, 6}, POINT{16, 12}, POINT{8, 18}})
+            Ellipse(memory, unit(center.x - 3), unit(center.y - 3), unit(center.x + 3), unit(center.y + 3));
+        break;
+    }
+    const auto saved = SaveDC(dc);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    const bool drawn =
+        StretchBlt(dc, x, y, size, size, memory, 0, 0, resolution, resolution, SRCCOPY) != FALSE;
+    RestoreDC(dc, saved);
+    SelectObject(memory, oldBrush);
+    SelectObject(memory, oldPen);
+    SelectObject(memory, oldBitmap);
+    DeleteObject(pen);
+    DeleteObject(background);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    return drawn;
 }
 
 struct FlagScope {
@@ -796,7 +915,7 @@ void App::drawButton(const DRAWITEMSTRUCT &item) {
         drawIcon(item.hDC, item.CtlID, rect,
                  IsWindowEnabled(item.hwndItem) ? ink
                  : highContrast_                ? GetSysColor(COLOR_GRAYTEXT)
-                                                : RGB(95, 95, 95));
+                                                : RGB(120, 120, 120));
     }
     if (active && !highContrast_) {
         RECT underline{rect.left + px(9), rect.bottom - 2, rect.right - px(9), rect.bottom};
@@ -812,6 +931,8 @@ void App::drawButton(const DRAWITEMSTRUCT &item) {
 }
 
 void App::drawIcon(HDC dc, int id, const RECT &rect, COLORREF color) {
+    if (toolbarIcon(dc, id, rect, color, dpi_))
+        return;
     const bool chrome = id == Minimize || id == Maximize || id == CloseWindow;
     const auto glyphFont = chrome ? windowIconFont_ : iconFont_;
     wchar_t glyph = 0;

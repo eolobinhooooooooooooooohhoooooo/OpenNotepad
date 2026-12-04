@@ -3,6 +3,7 @@
 A compact title bar with action icons, a centered document title and window controls.
 
 - Integrated one-row title and toolbar layout with neutral colors and settings panel.
+- Redrawn toolbar actions use larger, consistently weighted rounded vector strokes with supersampled edges; Settings uses readable sliders instead of a tiny gear. Native window-control symbols and existing keyboard shortcuts are preserved.
 - Optional 120 ms ease-out mouse-wheel smoothing uses native text layout and Windows wheel speed, with one timer only while moving. Precision input stays native; keyboard, scrollbar, zoom, resize, and document changes interrupt the animation. Windows reduced-animation preferences are respected.
 - The font picker lists Windows-installed families, refreshes after font installation or returning to Settings, and includes an Install fonts shortcut. Downloaded TTF/OTF fonts must first be installed in Windows; no font files are copied or bundled by the app.
 - Save/discard confirmations, errors, informational messages, and About now use the app's themed, keyboard-accessible dialogs. Default actions and safe cancellation are preserved; long messages remain selectable and scrollable. Windows-owned file pickers and Settings pages remain native.
