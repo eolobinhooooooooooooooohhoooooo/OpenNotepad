@@ -221,6 +221,23 @@ struct MessageData {
     const wchar_t *no;
 };
 
+std::wstring plainEditorText(HWND editor) {
+    GETTEXTLENGTHEX length{GTL_PRECISE | GTL_NUMCHARS, 1200};
+    const auto count = SendMessageW(editor, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&length), 0);
+    if (count < 0)
+        throw std::runtime_error("The text could not be read from the editor.");
+    std::wstring text(static_cast<size_t>(count) + 1, L'\0');
+    GETTEXTEX options{};
+    options.cb = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    options.codepage = 1200;
+    const auto copied = SendMessageW(editor, EM_GETTEXTEX, reinterpret_cast<WPARAM>(&options),
+                                     reinterpret_cast<LPARAM>(text.data()));
+    if (copied < 0 || copied > count)
+        throw std::runtime_error("The document text could not be read completely.");
+    text.resize(static_cast<size_t>(copied));
+    return normalizeNewlines(text);
+}
+
 int dialogPixels(HWND window, int value, int fallbackDpi) {
     using DpiFunction = UINT(WINAPI *)(HWND);
     static const auto getDpi =
@@ -1967,7 +1984,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.8\nNative text editor for Windows.\n\n"
+                    L"OpenNotepad 0.1.9\nNative text editor for Windows.\n\n"
                     L"MIT license. No accounts or telemetry.",
                     L"About OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
@@ -2007,20 +2024,32 @@ void App::showError(const std::exception &error) {
 }
 
 std::wstring App::editorText() const {
-    GETTEXTLENGTHEX length{GTL_PRECISE | GTL_NUMCHARS, 1200};
-    const auto count = SendMessageW(editor_, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&length), 0);
-    if (count < 0)
-        throw std::runtime_error("The text could not be read from the editor.");
-    std::wstring text(static_cast<size_t>(count) + 1, L'\0');
-    GETTEXTEX options{};
-    options.cb = static_cast<DWORD>(text.size() * sizeof(wchar_t));
-    options.codepage = 1200;
-    const auto copied = SendMessageW(editor_, EM_GETTEXTEX, reinterpret_cast<WPARAM>(&options),
-                                     reinterpret_cast<LPARAM>(text.data()));
-    if (copied < 0)
-        throw std::runtime_error("The document text could not be read completely.");
-    text.resize(static_cast<size_t>(copied));
-    return normalizeNewlines(text);
+    return plainEditorText(editor_);
+}
+
+void App::validateEditorText(const std::wstring &text) const {
+    // RichEdit normalizes some Unicode characters even in plain-text mode. Probe an
+    // isolated control first so a lossy import never replaces the current note/undo stack.
+    struct Probe {
+        HWND window;
+        ~Probe() {
+            if (window)
+                DestroyWindow(window);
+        }
+    } probe{CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_POPUP | ES_MULTILINE, 0, 0, 1, 1, nullptr, nullptr,
+                            instance_, nullptr)};
+    if (!probe.window)
+        throw std::runtime_error("The document could not be checked safely. Your current note was kept.");
+    SendMessageW(probe.window, EM_SETTEXTMODE, TM_PLAINTEXT, 0);
+    SendMessageW(probe.window, EM_EXLIMITTEXT, 0, static_cast<LPARAM>(maxFileBytes));
+    const auto source = windowsNewlines(text);
+    const SETTEXTEX options{ST_DEFAULT, 1200};
+    const auto loaded = SendMessageW(probe.window, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&options),
+                                     reinterpret_cast<LPARAM>(source.c_str()));
+    if ((!loaded && !source.empty()) || plainEditorText(probe.window) != normalizeNewlines(text))
+        throw std::runtime_error(
+            "This text contains characters the Windows editor cannot preserve.\n"
+            "Use another editor for this file. Your current note and the original file were kept.");
 }
 
 void App::rememberPosition() {
@@ -2046,6 +2075,7 @@ void App::open(const std::filesystem::path &path) {
                 return;
             next = Document::open(path, true);
         }
+        validateEditorText(next.text);
         rememberPosition();
         const auto text = windowsNewlines(next.text);
         FlagScope loading(loading_);
@@ -2087,6 +2117,7 @@ bool App::openDraft(bool confirm) {
         auto draft = candidate.recover();
         if (!draft)
             return false;
+        validateEditorText(draft->text);
         if (confirm && !confirmDiscard())
             return true;
         rememberPosition();

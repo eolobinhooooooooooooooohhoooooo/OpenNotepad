@@ -38,6 +38,8 @@ Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
 
 Opens `.txt`, `.md`, `.log`, `.csv`, and other plain-text files. Markdown is shown as text; PDF, Word, and other binary document formats are not supported.
 
+Imports are checked for exact text preservation. If Windows' editor would rewrite a character, OpenNotepad refuses the import and keeps your current note and original file unchanged.
+
 ## Build
 
 Install Visual Studio 2022 Build Tools with the C++ workload and CMake. From a shell with CMake on PATH:

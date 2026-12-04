@@ -31,19 +31,11 @@ jobs:
           path: dist
       - name: Verify packaged asset checksums
         shell: pwsh
-        run: |
-          $entries = @(Get-Content dist/SHA256SUMS.txt)
-          if ($entries.Count -ne 4) { throw 'Incomplete checksum manifest.' }
-          foreach ($entry in $entries) {
-            if ($entry -notmatch '^([a-f0-9]{64})  (OpenNotepad-(Setup\.exe|x86\.zip|x64\.zip|arm64\.zip))$') { throw 'Invalid checksum manifest.' }
-            $expected = $Matches[1]
-            $file = $Matches[2]
-            if ((Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Release checksum mismatch.' }
-          }
+        run: ./scripts/check-assets.ps1
       - name: Publish validated prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create "$env:GITHUB_REF_NAME" dist/* --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --title "OpenNotepad $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file docs/release-notes.md
+          gh release create "$env:GITHUB_REF_NAME" dist/OpenNotepad-Setup.exe dist/OpenNotepad-x86.zip dist/OpenNotepad-x64.zip dist/OpenNotepad-arm64.zip dist/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --title "OpenNotepad $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file docs/release-notes.md
           if ($LASTEXITCODE) { throw 'Release publication failed.' }

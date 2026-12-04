@@ -6,12 +6,14 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 327 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, and 22 edge-case checks passed; MSVC static analysis clean |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1181 automated checks passed |
+| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 327 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, 66 edge-case, and 10 release-asset checks passed; MSVC static analysis clean |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1235 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Native binary cross-built in CI; hardware runtime testing pending |
 
 This initial release does not claim that every Windows build has been tested. Windows S mode, enterprise application policies, or Windows SmartScreen may restrict unsigned desktop executables. The installer itself may use Windows' x86 emulation on ARM, but installs the native ARM64 application.
+
+The x64 document, recovery, and UI suites also passed in a separate AddressSanitizer build with allocation/deallocation mismatch checks enabled. This instrumented development build is not packaged or installed; release binaries retain their normal dependency-free runtime configuration.
 
 The x64 executable's import table contains only Windows system libraries; it does not import a separate MSVC or .NET runtime. Local installer tests confirmed that the Start menu entry and Open with registration are added and removed, while preferences, the default `.txt` association, and the system Notepad remain unchanged. These are current-account checks, not a clean-machine or every-build certification. Manual Narrator, high-contrast, and multi-monitor/DPI coverage is still pending.
 
@@ -36,6 +38,7 @@ Windows merge preference changes under a shared write lock: an older window does
 - Supported: plain text, including `.txt`, `.text`, `.md`, `.markdown`, `.log`, `.csv`, `.tsv`, `.ini`, `.cfg`, `.conf`, `.json`, `.xml`, `.yaml`, and `.yml`.
 - CSV/TSV open as text, not a spreadsheet. Markdown is not rendered.
 - Encodings: strict UTF-8 with or without BOM, UTF-16 LE/BE with BOM, and explicit Windows-1252 fallback.
+- Before importing a file or recovery draft, an isolated RichEdit control checks that the text survives exactly (apart from supported newline normalization). Unicode line/paragraph separators, object markers, and math delimiters that the current Windows editor rewrites are refused rather than silently altered. Rejection preserves the current note, undo history, original file, and recovery data. This check adds a temporary in-memory control; it creates no files or logs.
 - Likely binary files, UTF-32, invalid Unicode, and files over 64 MB are rejected. Control-character detection is a heuristic; some text logs containing terminal control sequences are intentionally rejected.
 - Unchanged mixed-line-ending files round-trip byte-for-byte. Saving edited mixed-ending text asks before normalizing to the selected line ending.
 - The file limit is a safety cap, not a guarantee of smooth editing near 64 MB. Large-file loading is synchronous in this first release; use a dedicated large-file viewer if responsiveness is important.

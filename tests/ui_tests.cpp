@@ -724,7 +724,75 @@ void smoothScrolling(const std::wstring &executable) {
           "Smooth scrolling wrote to the document on disk.");
 }
 
+void textFidelity(const std::wstring &executable) {
+    for (const auto &sample :
+         {std::wstring(L"Tab\tForm feed\fEnd"), std::wstring(L"BOM \uFEFF Emoji \U0001F600")}) {
+        TestProcess test;
+        const auto path = test.folder / L"Unicode fidelity.txt";
+        onp::Document document;
+        document.save(path, sample);
+        const auto originalBytes = document.originalBytes;
+        test.start(executable, path);
+        const auto window = mainWindow(test.process.dwProcessId);
+        const auto editor = GetDlgItem(window, 100);
+        check(waitFor([&] { return text(editor) == sample; }),
+              "The editor changed supported plain-text Unicode characters while opening.");
+        SendMessageW(editor, EM_SETMODIFY, TRUE, 0);
+        PostMessageW(window, WM_COMMAND, onp::Save, 0);
+        check(waitFor([&] { return SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0; }) &&
+                  onp::Document::open(path).originalBytes == originalBytes,
+              "Saving unmodified Unicode text changed the original bytes.");
+    }
+    for (const auto &sample :
+         {std::wstring(L"Line\u2028Paragraph\u2029End"), std::wstring(L"Object \uFFFC End"),
+          std::wstring(L"Math \uFDD0\uFDEE\uFDDF End")}) {
+        TestProcess test;
+        const auto unsupported = test.folder / L"Unsupported Unicode.txt";
+        const auto current = test.folder / L"Current.txt";
+        onp::Document document;
+        document.save(unsupported, sample);
+        const auto original = document.originalBytes;
+        onp::Document{}.save(current, L"Current note");
+        onp::Settings settings;
+        settings.autoSave = false;
+        settings.remember(unsupported, 0);
+        check(settings.save(), "The Unicode rejection fixture could not save its preferences.");
+        test.start(executable, current);
+        const auto window = mainWindow(test.process.dwProcessId);
+        const auto editor = GetDlgItem(window, 100);
+        check(waitFor([&] { return text(editor) == L"Current note"; }),
+              "The existing note did not open for the Unicode rejection fixture.");
+        SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+        SendMessageW(editor, EM_SETSEL, 0, -1);
+        SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Keep my unsaved text"));
+        PostMessageW(window, WM_COMMAND, onp::RecentFirst + 1, 0);
+        HWND prompt = nullptr;
+        check(waitFor([&] {
+                  prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+                  return prompt != nullptr;
+              }),
+              "Switching to an unsupported file bypassed the unsaved-note confirmation.");
+        SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+        acknowledge(test.process.dwProcessId, L"OpenNotepad");
+        check(text(editor) == L"Keep my unsaved text" && SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0 &&
+                  onp::Document::open(unsupported).originalBytes == original,
+              "Rejecting a lossy Unicode import changed the current note or original bytes.");
+        SendMessageW(editor, EM_UNDO, 0, 0);
+        check(text(editor) == L"Current note",
+              "A rejected Unicode import destroyed the existing undo history.");
+        {
+            onp::DraftStore candidate(test.data / L"drafts");
+            candidate.save(onp::Document{}, sample, false);
+        }
+        PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
+        acknowledge(test.process.dwProcessId, L"OpenNotepad");
+        check(text(editor) == L"Current note" && draftCount(test.data / L"drafts") == 1,
+              "A lossy recovery import replaced the current note or deleted its recovery file.");
+    }
+}
+
 void edgeCases(const std::wstring &executable) {
+    textFidelity(executable);
     TestProcess test;
     const auto path = test.folder / L"Literal text.txt";
     const std::wstring literal = L"{\\rtf1\\ansi This must remain literal text, not formatted RTF.}";

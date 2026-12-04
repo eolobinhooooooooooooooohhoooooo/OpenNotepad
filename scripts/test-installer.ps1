@@ -13,7 +13,11 @@ if (!$machines.ContainsKey($architecture)) { throw 'Unsupported test host archit
 if (!$ExpectedExecutable) { $ExpectedExecutable = Join-Path $root "build\$architecture\Release\OpenNotepad.exe" }
 $expectedHash = (Get-FileHash (Resolve-Path $ExpectedExecutable) -Algorithm SHA256).Hash
 $app = Join-Path $env:LOCALAPPDATA 'Programs\OpenNotepad'
-if (Test-Path "$app\OpenNotepad.exe") { throw 'An existing installation must not be overwritten by this test.' }
+$hasExistingFiles = (Test-Path -LiteralPath $app) -and (@(Get-ChildItem -LiteralPath $app -Force).Count -gt 0)
+$existingRegistration = Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E4D96D8-BD28-46F4-B0AB-4232BEBC6C69}_is1'
+if ($hasExistingFiles -or $existingRegistration) {
+    throw 'An existing or incomplete installation must not be overwritten by this test.'
+}
 $systemNotepad = (Get-FileHash "$env:WINDIR\System32\notepad.exe").Hash
 $extensions = @('.txt', '.text', '.md', '.markdown', '.log', '.csv', '.tsv', '.ini', '.cfg', '.conf', '.json', '.xml', '.yaml', '.yml')
 $defaults = @{}

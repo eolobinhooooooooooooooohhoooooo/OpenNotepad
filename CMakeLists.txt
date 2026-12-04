@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(OpenNotepad VERSION 0.1.8 LANGUAGES CXX RC)
+project(OpenNotepad VERSION 0.1.9 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "OpenNotepad requires Windows and MSVC.")
@@ -46,5 +46,7 @@ if(BUILD_TESTING)
     add_test(NAME default_guide_tests COMMAND ui_tests $<TARGET_FILE:OpenNotepad> --defaults)
     add_test(NAME scroll_tests COMMAND ui_tests $<TARGET_FILE:OpenNotepad> --scroll)
     add_test(NAME edge_tests COMMAND ui_tests $<TARGET_FILE:OpenNotepad> --edges)
-    set_tests_properties(ui_tests dialog_tests failure_tests default_guide_tests scroll_tests edge_tests PROPERTIES TIMEOUT 90)
+    add_test(NAME release_asset_tests COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
+             -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test-assets.ps1")
+    set_tests_properties(ui_tests dialog_tests failure_tests default_guide_tests scroll_tests edge_tests release_asset_tests PROPERTIES TIMEOUT 90)
 endif()

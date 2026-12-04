@@ -1,3 +1,10 @@
+## OpenNotepad 0.1.9
+
+- Validate plain-text imports in an isolated RichEdit control before replacing the current note. Files or drafts containing characters RichEdit rewrites (including Unicode paragraph/line separators and object/math markers) are refused rather than imported lossily; original files, notes, undo history, and recovery data remain intact.
+- Require the exact release asset set, one unique checksum per payload, valid hashes, and no unexpected files. Publication names its five assets explicitly instead of using a wildcard.
+- Add Unicode import/round-trip regressions and negative release-manifest tests for duplicate, missing, corrupted, malformed, unsafe, or unexpected assets.
+- Installer lifecycle tests now refuse incomplete installations as well as working installations.
+
 ## OpenNotepad 0.1.8
 
 - Cleaner app dialogs: short static messages, no stock question icons or input-box borders, rounded actions, and explicit Save/Discard/Cancel labels. About is concise.

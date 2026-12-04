@@ -73,6 +73,7 @@ class App {
     void systemMenu(POINT point);
     void showError(const std::exception &error);
     std::wstring editorText() const;
+    void validateEditorText(const std::wstring &text) const;
     void rememberPosition();
     void showFind();
     bool findNext();
