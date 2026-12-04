@@ -703,6 +703,8 @@ void App::applyAppearance() {
         SendMessageW(editor_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         SendMessageW(editor_, EM_SETMODIFY, dirty, 0);
         SendMessageW(editor_, EM_SETTARGETDEVICE, 0, settings_.wrap ? 0 : 1);
+        // Older RichEdit versions retain the horizontal bar after reflow unless explicitly told.
+        SendMessageW(editor_, EM_SHOWSCROLLBAR, SB_HORZ, settings_.wrap ? FALSE : TRUE);
         SetWindowTheme(editor_, highContrast_ ? nullptr : L"DarkMode_Explorer", nullptr);
         SendMessageW(editor_, WM_SETREDRAW, TRUE, 0);
         layout();
@@ -1980,7 +1982,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.6\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.7\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"

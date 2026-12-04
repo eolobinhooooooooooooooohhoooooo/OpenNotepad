@@ -1,7 +1,7 @@
-## OpenNotepad 0.1.6
+## OpenNotepad 0.1.7
 
 - Corrected Ctrl+wheel zoom: zero movement does nothing, precision deltas accumulate, and multiple notches retain their full distance. Releasing Ctrl or leaving the editor clears a partial gesture.
-- Long lines now expose a working horizontal scrollbar when word wrap is off; wrapping hides it again without changing the document.
+- Long lines now expose a working horizontal scrollbar when word wrap is off; wrapping explicitly hides it again on both current and older RichEdit versions without changing the document.
 - Save-as conflict retries use a loop rather than recursive dialogs. Cancelling keeps both unsaved text and external changes intact.
 - Moved large settings/file-picker buffers off the stack and check COM initialization before using Windows application services.
 - Added an edge-case regression suite and enabled MSVC static analysis for application sources in x64 CI. Warnings remain errors.
