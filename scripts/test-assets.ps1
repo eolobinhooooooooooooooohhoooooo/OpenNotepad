@@ -10,7 +10,12 @@ function Reset-Fixture {
         [IO.File]::WriteAllText((Join-Path $folder $name), "Isolated checksum fixture: $name")
     }
     $entries = foreach ($name in $names) {
-        '{0}  {1}' -f (Get-FileHash -LiteralPath (Join-Path $folder $name)).Hash.ToLowerInvariant(), $name
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = [BitConverter]::ToString($algorithm.ComputeHash([IO.File]::ReadAllBytes(
+                (Join-Path $folder $name)))).Replace('-', '').ToLowerInvariant()
+            '{0}  {1}' -f $hash, $name
+        } finally { $algorithm.Dispose() }
     }
     $entries | Set-Content -LiteralPath $manifest -Encoding ascii
 }

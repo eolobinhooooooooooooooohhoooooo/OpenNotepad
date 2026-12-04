@@ -1,5 +1,18 @@
 param([string]$Directory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'))
 $ErrorActionPreference = 'Stop'
+$Directory = (Resolve-Path -LiteralPath $Directory).ProviderPath
+
+function Get-AssetHash([string]$Path) {
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally {
+        $algorithm.Dispose()
+    }
+}
 
 $expected = @('OpenNotepad-Setup.exe', 'OpenNotepad-x86.zip', 'OpenNotepad-x64.zip', 'OpenNotepad-arm64.zip')
 $entries = @(Get-Content -LiteralPath (Join-Path $Directory 'SHA256SUMS.txt'))
@@ -14,7 +27,7 @@ foreach ($entry in $entries) {
     if (!$seen.Add($name)) { throw 'Duplicate checksum manifest entry.' }
     $file = Join-Path $Directory $name
     if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) {
+        (Get-AssetHash $file) -cne $hash) {
         throw "Release asset is missing or has the wrong checksum: $name"
     }
 }
