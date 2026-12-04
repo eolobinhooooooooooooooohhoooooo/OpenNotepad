@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 213 document/preferences/history, 459 recovery, 307 UI/dialog/default-guide, and 79 failure-path checks passed |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1058 automated checks passed |
+| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 330 UI/dialog/default-guide, 87 failure-path, and 36 smooth-scroll checks passed |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1162 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Earlier native binary cross-built successfully; current changes and hardware runtime testing pending |
 
@@ -22,6 +22,12 @@ The guide's **Open Windows settings** button uses the official Default Apps URI.
 Preferences are written to a flushed temporary file and atomically replaced. A failed write preserves the previous settings and is reported in the app; closing after a preference failure requires confirmation. These preferences are separate from document and recovery data.
 
 Toolbar actions use antialiased 18-pixel Windows icons, a 36-pixel button grid, and a 36-pixel title bar, scaled for DPI. Segoe Fluent Icons is preferred, with Segoe MDL2 Assets on older Windows and vector fallback if the required glyphs are unavailable. No fonts are downloaded or bundled. The centered title uses a separate 11-point Segoe UI font; document font and size preferences are unchanged. High-contrast hover states use Windows highlight colors. Repeated appearance changes have a GDI-resource regression check.
+
+The font picker enumerates Windows-installed families, including fonts installed for the current user. It refreshes on WM_FONTCHANGE and when Settings becomes active, while preserving the selection. Install downloaded TTF/OTF fonts in Windows first; the Install fonts button opens the official Windows font settings. The application does not copy fonts into its installation or document folders.
+
+Application-owned confirmations, error/info messages, and About use the same dark/high-contrast palette as the editor. Read-only message text can be selected and long messages can scroll. Yes/No/Cancel meanings and safe default buttons are retained. Native Windows file pickers and Settings pages follow Windows styling; startup errors or failure to create the app's dialog may use a last-resort system message box.
+
+Smooth scrolling is optional in Settings and defaults on. Whole-notch vertical wheel input uses a bounded 120 ms cubic ease-out, system wheel-line/page settings, and RichEdit's own clamping and layout. A single 16 ms animation timer exists only while moving; no animation timer runs at rest. Fractional/precision input is passed through without an additional animation. Ctrl+wheel still zooms. Typing, caret navigation, direct scrollbar input, focus loss, resizing, and document changes cancel pending animation. Disabling Windows client-area animations prevents the app's wheel animation. No scroll snapshots, animation logs, or extra runtime dependencies are created.
 
 Windows merge preference changes under a shared write lock: an older window does not overwrite unrelated changes made in another window. Explicit changes to the same preference use the last successful save. Clearing recent history invalidates older windows' pending history and reading positions, so closing them does not restore the cleared list. A successful save refreshes that window's preferences and history baseline.
 

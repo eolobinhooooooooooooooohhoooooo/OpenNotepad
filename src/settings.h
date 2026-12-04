@@ -35,6 +35,7 @@ struct Settings {
     bool autoSave = true;
     bool defaultPromptShown = false;
     bool wrap = true;
+    bool smoothScroll = true;
     int windowWidth = 1100;
     int windowHeight = 780;
     std::vector<RecentFile> recent;

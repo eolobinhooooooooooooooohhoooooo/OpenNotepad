@@ -29,6 +29,9 @@ Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
 - Read-only reading mode, always-on-top, find/replace, and drag-and-drop.
 - Autosave with local draft recovery after a crash, plus protection against external edits.
 - Full-width text with adjustable font, text size, and line spacing.
+- All Windows-installed font families, automatic font-list refresh, and a Windows font-installation shortcut.
+- Optional smooth mouse-wheel scrolling, with native precision input and respect for Windows animation preferences.
+- App-themed confirmations and errors with safe keyboard defaults; Windows file pickers remain native.
 - UTF-8, UTF-16, and Windows-1252 with encoding and line-ending controls.
 - Local preferences, clearable recent files, and saved reading positions. No ads, telemetry, cloud, or AI.
 

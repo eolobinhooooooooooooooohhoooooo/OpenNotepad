@@ -80,7 +80,8 @@ BOOL CALLBACK findWindow(HWND window, LPARAM data) {
     GetClassNameW(window, name, 64);
     wchar_t title[128]{};
     GetWindowTextW(window, title, 128);
-    if (pid == search.pid && (search.title ? wcscmp(name, L"#32770") == 0 && wcscmp(title, search.title) == 0
+    if (pid == search.pid && (search.title ? wcscmp(name, L"#32770") == 0 &&
+                                                 wcscmp(title, search.title) == 0 && IsWindowVisible(window)
                                            : wcscmp(name, L"OpenNotepad.MainWindow") == 0)) {
         search.window = window;
         return FALSE;
@@ -181,6 +182,8 @@ void acknowledge(DWORD pid, const wchar_t *title) {
     check(waitFor([&] { return !IsWindow(prompt); }), "The failure-path message did not close.");
 }
 
+void checkMessageAppearance(HWND dialog);
+
 void failurePaths(const std::wstring &executable) {
     TestProcess test;
     const auto path = test.folder / L"Failure paths.txt";
@@ -261,6 +264,20 @@ void cancellationPaths(const std::wstring &executable) {
               return prompt != nullptr;
           }),
           "Opening another file did not ask about unsaved changes.");
+    checkMessageAppearance(prompt);
+    check(IsWindowVisible(GetDlgItem(prompt, IDYES)) && IsWindowVisible(GetDlgItem(prompt, IDNO)) &&
+              IsWindowVisible(GetDlgItem(prompt, IDCANCEL)) &&
+              LOWORD(SendMessageW(prompt, DM_GETDEFID, 0, 0)) == IDYES,
+          "The themed save prompt lost its Yes/No/Cancel actions or default action.");
+    SendMessageW(prompt, WM_COMMAND, IDCANCEL, 0);
+    check(text(editor) == pending && draftCount(drafts) == 1,
+          "Cancelling a themed save prompt changed the current note or draft.");
+    PostMessageW(window, WM_COMMAND, onp::Open, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Unsaved changes");
+              return prompt != nullptr;
+          }),
+          "The themed save prompt could not be reopened after cancellation.");
     SendMessageW(prompt, WM_COMMAND, IDNO, 0);
     HWND picker = nullptr;
     HWND cancel = nullptr;
@@ -481,6 +498,30 @@ void checkLayout(HWND window, HWND editor) {
     check(origin.y - frame.top < MulDiv(12, dpi, 96), "A duplicate native title bar is visible.");
 }
 
+void checkMessageAppearance(HWND dialog) {
+    HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+    BOOL dark = FALSE;
+    if (!(contrast.dwFlags & HCF_HIGHCONTRASTON) &&
+        SUCCEEDED(DwmGetWindowAttribute(dialog, 20, &dark, sizeof(dark))))
+        check(dark != FALSE, "A themed application message has a light title bar.");
+    const auto body = GetDlgItem(dialog, IDC_MESSAGE_TEXT);
+    check(body != nullptr, "An application message used an unthemed system message box.");
+    check((GetWindowLongPtrW(body, GWL_STYLE) & (ES_READONLY | WS_BORDER)) == ES_READONLY &&
+              (GetWindowLongPtrW(body, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) == 0,
+          "Application message text is editable or has an unthemed input border.");
+    RECT client{}, bounds{};
+    GetClientRect(dialog, &client);
+    GetWindowRect(body, &bounds);
+    MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&bounds), 2);
+    check(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= client.right &&
+              bounds.bottom <= client.bottom && bounds.bottom > bounds.top,
+          "The themed message body is clipped outside its dialog.");
+    const auto defaultId = LOWORD(SendMessageW(dialog, DM_GETDEFID, 0, 0));
+    check(defaultId && IsWindowVisible(GetDlgItem(dialog, defaultId)),
+          "The themed message does not have a visible default action.");
+}
+
 void checkAppearanceResources(HWND window, HANDLE process) {
     SendMessageW(window, WM_COMMAND, onp::ZoomIn, 0);
     SendMessageW(window, WM_COMMAND, onp::ZoomOut, 0);
@@ -502,6 +543,174 @@ void checkDialogAppearance(HWND dialog) {
     BOOL dark = FALSE;
     if (SUCCEEDED(DwmGetWindowAttribute(dialog, 20, &dark, sizeof(dark))))
         check(dark != FALSE, "A custom dark dialog has a mismatched light title bar.");
+}
+
+struct RemoteScrollPoint {
+    HANDLE process;
+    void *memory;
+    explicit RemoteScrollPoint(HANDLE handle)
+        : process(handle),
+          memory(VirtualAllocEx(handle, nullptr, sizeof(POINT), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) {
+        if (!memory)
+            throw std::runtime_error("Could not allocate a remote scroll-point fixture.");
+    }
+    ~RemoteScrollPoint() {
+        VirtualFreeEx(process, memory, 0, MEM_RELEASE);
+    }
+    RemoteScrollPoint(const RemoteScrollPoint &) = delete;
+    RemoteScrollPoint &operator=(const RemoteScrollPoint &) = delete;
+    POINT get(HWND editor) const {
+        POINT point{};
+        SendMessageW(editor, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(memory));
+        if (!ReadProcessMemory(process, memory, &point, sizeof(point), nullptr))
+            throw std::runtime_error("Could not read the editor's scroll point.");
+        return point;
+    }
+    void set(HWND editor, POINT point) const {
+        if (!WriteProcessMemory(process, memory, &point, sizeof(point), nullptr))
+            throw std::runtime_error("Could not write the editor's scroll point.");
+        SendMessageW(editor, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(memory));
+    }
+};
+
+void smoothScrolling(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Scroll sample.txt";
+    onp::Document source;
+    std::wstring original;
+    for (int line = 0; line < 1000; ++line)
+        original += L"A readable line for smooth scrolling " + std::to_wstring(line) + L"\n";
+    source.save(path, original);
+    test.start(executable, path);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] {
+              return text(editor) == original && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0;
+          }),
+          "The smooth-scroll fixture did not finish opening.");
+    RemoteScrollPoint scroll(test.process.hProcess);
+    const auto preference = [&](bool enabled) {
+        SendMessageW(window, WM_COMMAND, onp::Preferences, 0);
+        HWND settings = nullptr;
+        check(waitFor([&] {
+                  settings = dialogFor(test.process.dwProcessId, L"Settings");
+                  return settings && GetDlgItem(settings, IDC_SMOOTH_SCROLL);
+              }),
+              "Settings did not expose the smooth-scrolling preference.");
+        const bool checked = IsDlgButtonChecked(settings, IDC_SMOOTH_SCROLL) == BST_CHECKED;
+        if (checked != enabled)
+            SendDlgItemMessageW(settings, IDC_SMOOTH_SCROLL, BM_CLICK, 0, 0);
+        SendMessageW(settings, WM_COMMAND, IDC_DONE, 0);
+        check(onp::Settings::load().smoothScroll == enabled,
+              "The smooth-scrolling preference did not persist.");
+    };
+    RECT bounds{};
+    GetWindowRect(editor, &bounds);
+    const auto cursor = MAKELPARAM(bounds.left + 20, bounds.top + 20);
+    const auto wheel = [&](int delta, WORD modifiers = 0) {
+        SendMessageW(editor, WM_MOUSEWHEEL, MAKEWPARAM(modifiers, static_cast<WORD>(delta)), cursor);
+    };
+    const auto settleNative = [&] {
+        UINT lines = 0;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        if (lines)
+            check(waitFor([&] { return scroll.get(editor).y > 0; }),
+                  "The native wheel baseline did not begin scrolling.");
+        auto previous = scroll.get(editor);
+        auto stableSince = GetTickCount64();
+        check(waitFor([&] {
+                  const auto point = scroll.get(editor);
+                  if (point.x != previous.x || point.y != previous.y) {
+                      previous = point;
+                      stableSince = GetTickCount64();
+                  }
+                  return GetTickCount64() - stableSince >= 200;
+              }),
+              "The native wheel baseline did not finish its own animation.");
+    };
+    preference(false);
+    scroll.set(editor, {0, 0});
+    wheel(-WHEEL_DELTA);
+    settleNative();
+    const auto native = scroll.get(editor);
+    check(native.y >= 0, "Native scrolling returned an invalid position.");
+    scroll.set(editor, {0, 0});
+    preference(true);
+    wheel(-WHEEL_DELTA);
+    const auto initial = scroll.get(editor);
+    BOOL animations = TRUE;
+    const bool motion = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && animations;
+    check(initial.x == native.x && initial.y >= 0 && initial.y <= native.y &&
+              (motion || initial.y == native.y),
+          ("Smooth scrolling overshot or ignored the motion preference: native=" + std::to_string(native.x) +
+           "," + std::to_string(native.y) + " initial=" + std::to_string(initial.x) + "," +
+           std::to_string(initial.y) + " motion=" + std::to_string(motion))
+              .c_str());
+    const bool settled = waitFor([&] { return scroll.get(editor).y == native.y; });
+    check(settled, ("Smooth scrolling did not settle: native=" + std::to_string(native.y) +
+                    " actual=" + std::to_string(scroll.get(editor).y))
+                       .c_str());
+    if (native.y > 0) {
+        preference(false);
+        scroll.set(editor, {0, 0});
+        for (int i = 0; i < 3; ++i)
+            wheel(-WHEEL_DELTA);
+        settleNative();
+        const auto accumulated = scroll.get(editor);
+        scroll.set(editor, {0, 0});
+        preference(true);
+        for (int i = 0; i < 3; ++i)
+            wheel(-WHEEL_DELTA);
+        check(waitFor([&] { return scroll.get(editor).y == accumulated.y; }),
+              "Rapid wheel input lost or multiplied the native scroll distance.");
+        scroll.set(editor, {0, 0});
+        wheel(-WHEEL_DELTA);
+        wheel(WHEEL_DELTA);
+        check(waitFor([&] { return scroll.get(editor).y == 0; }),
+              "Reversing the wheel retained a queued scroll in the old direction.");
+        wheel(-WHEEL_DELTA);
+        SendMessageW(editor, WM_VSCROLL, SB_BOTTOM, 0);
+        const auto bottom = scroll.get(editor);
+        Sleep(250);
+        check(bottom.y > 0 && scroll.get(editor).y == bottom.y,
+              "An animation fought a direct scrollbar operation.");
+        wheel(-WHEEL_DELTA);
+        Sleep(250);
+        check(scroll.get(editor).y == bottom.y, "Scrolling beyond the bottom caused overscroll.");
+        scroll.set(editor, {0, 0});
+        wheel(WHEEL_DELTA);
+        Sleep(250);
+        check(scroll.get(editor).y == 0, "Scrolling beyond the top caused overscroll.");
+        wheel(-WHEEL_DELTA);
+        SendMessageW(editor, EM_SETSEL, 0, 0);
+        SendMessageW(editor, EM_SCROLLCARET, 0, 0);
+        const auto caret = scroll.get(editor);
+        Sleep(250);
+        check(scroll.get(editor).y == caret.y, "A scroll animation fought caret navigation.");
+        scroll.set(editor, {0, 0});
+        wheel(-WHEEL_DELTA);
+        wheel(WHEEL_DELTA, MK_CONTROL);
+        const auto zoomed = scroll.get(editor);
+        Sleep(250);
+        check(scroll.get(editor).y == zoomed.y, "Ctrl+wheel zoom left a stale scroll animation active.");
+        wheel(-WHEEL_DELTA, MK_CONTROL);
+    }
+    preference(false);
+    scroll.set(editor, {0, 0});
+    for (int i = 0; i < 4; ++i)
+        wheel(-WHEEL_DELTA / 4);
+    settleNative();
+    const auto precise = scroll.get(editor);
+    scroll.set(editor, {0, 0});
+    preference(true);
+    for (int i = 0; i < 4; ++i)
+        wheel(-WHEEL_DELTA / 4);
+    settleNative();
+    check(scroll.get(editor).y == precise.y, "Precision wheel input was reanimated or lost native deltas.");
+    check(text(editor) == original && SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0,
+          "Smooth scrolling changed document text or its modified state.");
+    check(onp::Document::open(path).originalBytes == source.originalBytes,
+          "Smooth scrolling wrote to the document on disk.");
 }
 
 void defaultsGuide(const std::wstring &executable) {
@@ -634,6 +843,7 @@ void dialogs(const std::wstring &executable) {
               return result != nullptr;
           }),
           "Replace all did not report its result.");
+    checkMessageAppearance(result);
     auto acknowledgement = GetDlgItem(result, IDOK);
     if (!acknowledgement)
         acknowledgement = GetDlgItem(result, IDCANCEL);
@@ -660,9 +870,29 @@ void dialogs(const std::wstring &executable) {
     SendMessageW(settings, WM_COMMAND, MAKEWPARAM(IDC_FONTS, CBN_SELCHANGE), 0);
     check(text(GetDlgItem(settings, IDC_FONTS)) == fonts.back(),
           "Selecting a system font chose a preset instead.");
+    SendMessageW(window, WM_FONTCHANGE, 0, 0);
+    SendMessageW(settings, WM_ACTIVATE, WA_ACTIVE, 0);
+    check(SendDlgItemMessageW(settings, IDC_FONTS, CB_GETCOUNT, 0, 0) == static_cast<LRESULT>(fonts.size()) &&
+              text(GetDlgItem(settings, IDC_FONTS)) == fonts.back(),
+          "Refreshing Windows fonts lost an installed family or the selected font.");
+    check(GetDlgItem(settings, IDC_WINDOWS_FONTS) != nullptr,
+          "Settings does not offer the Windows font installation shortcut.");
     check(text(editor) == beforeFontChange, "Changing the font modified the document text.");
     SendMessageW(settings, WM_COMMAND, IDCANCEL, 0);
     check(!IsWindow(settings), "Settings did not close with Escape's cancel command.");
+    PostMessageW(window, WM_COMMAND, onp::About, 0);
+    HWND about = nullptr;
+    check(waitFor([&] {
+              about = dialogFor(test.process.dwProcessId, L"About OpenNotepad");
+              return about != nullptr;
+          }),
+          "The themed About dialog did not open.");
+    checkMessageAppearance(about);
+    check(text(GetDlgItem(about, IDC_MESSAGE_TEXT)).find(L"Ctrl+mouse wheel") != std::wstring::npos,
+          "The themed message body truncated a long informational message.");
+    SendMessageW(about, WM_CLOSE, 0, 0);
+    check(waitFor([&] { return !IsWindow(about); }),
+          "The themed OK-only message did not close with its window close command.");
     SendMessageW(window, WM_COMMAND, onp::Save, 0);
     SendMessageW(window, WM_CLOSE, 0, 0);
     check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
@@ -676,11 +906,14 @@ void dialogs(const std::wstring &executable) {
 int wmain(int argc, wchar_t **argv) {
     if (argc != 2 &&
         (argc != 3 || (wcscmp(argv[2], L"--dialogs") != 0 && wcscmp(argv[2], L"--failures") != 0 &&
-                       wcscmp(argv[2], L"--defaults") != 0)))
+                       wcscmp(argv[2], L"--defaults") != 0 && wcscmp(argv[2], L"--scroll") != 0)))
         return 2;
     try {
         if (argc == 3) {
-            if (wcscmp(argv[2], L"--defaults") == 0) {
+            if (wcscmp(argv[2], L"--scroll") == 0) {
+                smoothScrolling(argv[1]);
+                std::cout << checks << " smooth-scroll checks passed.\n";
+            } else if (wcscmp(argv[2], L"--defaults") == 0) {
                 defaultsGuide(argv[1]);
                 std::cout << checks << " default-guide checks passed.\n";
             } else if (wcscmp(argv[2], L"--failures") == 0) {
@@ -799,6 +1032,20 @@ int wmain(int argc, wchar_t **argv) {
         check(draftCount(conflictDrafts) == 1, "An external conflict did not leave a recovery draft.");
         check(onp::Document::open(file).text == L"Other", "Autosave overwrote an external change.");
         check(SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0, "A conflicted autosave must stay unsaved.");
+        PostMessageW(search.window, WM_COMMAND, onp::Save, 0);
+        HWND conflictPrompt = nullptr;
+        check(waitFor([&] {
+                  conflictPrompt = dialogFor(test.process.dwProcessId, L"File changed");
+                  return conflictPrompt != nullptr;
+              }),
+              "Manual saving did not report the external conflict.");
+        checkMessageAppearance(conflictPrompt);
+        check(LOWORD(SendMessageW(conflictPrompt, DM_GETDEFID, 0, 0)) == IDCANCEL,
+              "The external-change dialog lost its safe default Cancel action.");
+        SendMessageW(conflictPrompt, WM_COMMAND, IDCANCEL, 0);
+        check(onp::Document::open(file).text == L"Other" && text(editor) == L"Autosaved conflict" &&
+                  SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0,
+              "Cancelling the themed conflict dialog overwrote text or discarded pending changes.");
         SendMessageW(search.window, WM_COMMAND, onp::Preferences, 0);
         HWND options = nullptr;
         for (int attempt = 0; attempt < 40 && !options; ++attempt) {

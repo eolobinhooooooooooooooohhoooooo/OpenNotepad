@@ -2,6 +2,7 @@
 
 #include "document.h"
 #include "draft.h"
+#include "scroll.h"
 #include "settings.h"
 
 #include <windows.h>
@@ -28,6 +29,7 @@ class App {
                                       DWORD_PTR data);
     static INT_PTR CALLBACK settingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK defaultsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    static INT_PTR CALLBACK messageProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK dialogEditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
                                            UINT_PTR id, DWORD_PTR data);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
@@ -45,6 +47,8 @@ class App {
     void command(int id);
     void fileMenu();
     void settingsDialog();
+    void populateFonts(HWND dialog);
+    int showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type);
     void themeDialog(HWND dialog);
     INT_PTR dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     bool persistSettings();
@@ -74,6 +78,9 @@ class App {
     void replaceSelection();
     void replaceAll();
     void zoom(int delta);
+    bool smoothWheel(WPARAM wParam);
+    void animateScroll();
+    void stopSmoothScroll();
     int px(int value) const;
 
     HINSTANCE instance_;
@@ -98,6 +105,11 @@ class App {
     DraftStore draft_;
     Settings settings_;
     ULONGLONG deadline_ = 0;
+    ScrollAnimation scroll_;
+    POINT scrollApplied_{};
+    int scrollDirection_ = 0;
+    bool adjustingScroll_ = false;
+    bool systemAnimations_ = true;
     std::wstring saveState_;
     bool reading_ = false;
     bool pinned_ = false;

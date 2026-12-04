@@ -25,6 +25,7 @@ constexpr wchar_t windowClass[] = L"OpenNotepad.MainWindow";
 constexpr int toolbarHeight = 36;
 constexpr int toolbarButtonWidth = 36;
 constexpr int statusHeight = 22;
+constexpr UINT_PTR smoothScrollTimer = 2;
 constexpr wchar_t fileFilter[] = L"Text "
                                  L"documents\0*.txt;*.text;*.log;*.md;*.markdown;*.csv;*.tsv;*.ini;*.cfg;*."
                                  L"conf;*.json;*.xml;*.yaml;*.yml\0"
@@ -89,6 +90,14 @@ struct FlagScope {
     ~FlagScope() {
         flag = previous;
     }
+};
+
+struct MessageData {
+    App *app;
+    HWND owner;
+    const wchar_t *text;
+    const wchar_t *title;
+    UINT type;
 };
 
 int dialogPixels(HWND window, int value, int fallbackDpi) {
@@ -310,6 +319,15 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         updateColors();
         applyAppearance();
         return 0;
+    case WM_FONTCHANGE:
+        if (settingsWindow_)
+            populateFonts(settingsWindow_);
+        applyAppearance();
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) == WA_INACTIVE)
+            stopSmoothScroll();
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT:
@@ -321,6 +339,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(lParam) == editor_) {
             if (HIWORD(wParam) == EN_CHANGE && !loading_) {
+                stopSmoothScroll();
                 SendMessageW(editor_, EM_SETMODIFY, TRUE, 0);
                 statsDirty_ = true;
                 deadline_ = GetTickCount64() + 900;
@@ -346,6 +365,10 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             updateStatus();
         return 0;
     case WM_TIMER:
+        if (wParam == smoothScrollTimer) {
+            animateScroll();
+            return 0;
+        }
         if (deadline_ && GetTickCount64() >= deadline_ && !manualSaving_ && !loading_) {
             deadline_ = 0;
             if (settings_.autoSave && !autoSaving_ &&
@@ -414,6 +437,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         discardOnShutdown_ = false;
         return 0;
     case WM_CLOSE: {
+        stopSmoothScroll();
         bool discard = false;
         if (SendMessageW(editor_, EM_GETMODIFY, 0, 0) || formatDirty_) {
             if (settings_.autoSave) {
@@ -432,7 +456,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         if (!persistSettings()) {
             FlagScope deciding(manualSaving_);
-            if (MessageBoxW(window_,
+            if (showMessage(window_,
                             L"Your preferences could not be saved. Close anyway?\n\n"
                             L"Your documents and recovery drafts are unaffected.",
                             L"Preferences not saved", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
@@ -450,6 +474,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_DESTROY:
+        stopSmoothScroll();
         KillTimer(window_, 1);
         PostQuitMessage(0);
         return 0;
@@ -502,6 +527,8 @@ void App::createControls() {
 }
 
 void App::updateColors() {
+    BOOL animations = TRUE;
+    systemAnimations_ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && animations;
     HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
     highContrast_ = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
@@ -572,6 +599,7 @@ void App::applyAppearance() {
 }
 
 void App::layout() {
+    stopSmoothScroll();
     if (!editor_)
         return;
     FlagScope presentation(loading_);
@@ -1051,6 +1079,172 @@ void App::settingsDialog() {
         ShowWindow(settingsWindow_, SW_SHOW);
 }
 
+void App::populateFonts(HWND dialog) {
+    const auto fonts = Settings::fontNames();
+    const auto combo = GetDlgItem(dialog, IDC_FONTS);
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (const auto &name : fonts)
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+    auto selected = SendMessageW(combo, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                 reinterpret_cast<LPARAM>(settings_.font.c_str()));
+    if (selected == CB_ERR) {
+        selected = SendMessageW(combo, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                reinterpret_cast<LPARAM>(L"Segoe UI"));
+        if (selected == CB_ERR)
+            selected = 0;
+        settings_.font = fonts[static_cast<size_t>(selected)];
+    }
+    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+    SendMessageW(combo, CB_SETMINVISIBLE, 12, 0);
+    const auto dc = GetDC(combo);
+    int width = dialogPixels(dialog, 220, dpi_);
+    if (dc) {
+        const auto previous =
+            SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(combo, WM_GETFONT, 0, 0)));
+        for (const auto &name : fonts) {
+            SIZE size{};
+            GetTextExtentPoint32W(dc, name.c_str(), static_cast<int>(name.size()), &size);
+            width = std::max(width, static_cast<int>(size.cx) + dialogPixels(dialog, 32, dpi_));
+        }
+        SelectObject(dc, previous);
+        ReleaseDC(combo, dc);
+    }
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromWindow(dialog, MONITOR_DEFAULTTONEAREST), &monitor);
+    SendMessageW(combo, CB_SETDROPPEDWIDTH,
+                 std::min(width, static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) -
+                                     dialogPixels(dialog, 16, dpi_)),
+                 0);
+}
+
+int App::showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type) {
+    stopSmoothScroll();
+    FlagScope deciding(manualSaving_);
+    MessageData data{this, owner ? owner : window_, text, title, type};
+    auto result = DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_MESSAGE), data.owner, messageProc,
+                                  reinterpret_cast<LPARAM>(&data));
+    if (result == -1)
+        result = ::MessageBoxW(data.owner, text, title, type);
+    if (result != IDOK && result != IDYES && result != IDNO && result != IDCANCEL)
+        return IDCANCEL;
+    return static_cast<int>(result);
+}
+
+INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto data = reinterpret_cast<MessageData *>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (message == WM_INITDIALOG) {
+        data = reinterpret_cast<MessageData *>(lParam);
+        SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(data));
+        auto &app = *data->app;
+        SetWindowTextW(dialog, data->title);
+        const auto body = windowsNewlines(data->text);
+        SetDlgItemTextW(dialog, IDC_MESSAGE_TEXT, body.c_str());
+        const auto buttons = data->type & MB_TYPEMASK;
+        std::vector<int> shown = buttons == MB_YESNOCANCEL ? std::vector<int>{IDYES, IDNO, IDCANCEL}
+                                 : buttons == MB_YESNO     ? std::vector<int>{IDYES, IDNO}
+                                                           : std::vector<int>{IDOK};
+        for (const int id : {IDOK, IDYES, IDNO, IDCANCEL})
+            ShowWindow(GetDlgItem(dialog, id),
+                       std::find(shown.begin(), shown.end(), id) != shown.end() ? SW_SHOW : SW_HIDE);
+        LPCWSTR icon = nullptr;
+        switch (data->type & MB_ICONMASK) {
+        case MB_ICONERROR:
+            icon = IDI_ERROR;
+            break;
+        case MB_ICONQUESTION:
+            icon = IDI_QUESTION;
+            break;
+        case MB_ICONWARNING:
+            icon = IDI_WARNING;
+            break;
+        case MB_ICONINFORMATION:
+            icon = IDI_INFORMATION;
+            break;
+        }
+        if (icon)
+            SendDlgItemMessageW(dialog, IDC_MESSAGE_ICON, STM_SETICON,
+                                reinterpret_cast<WPARAM>(LoadIconW(nullptr, icon)), 0);
+        else
+            ShowWindow(GetDlgItem(dialog, IDC_MESSAGE_ICON), SW_HIDE);
+        const auto scale = [&](int value) { return dialogPixels(dialog, value, app.dpi_); };
+        RECT client{}, outer{}, parent{};
+        GetClientRect(dialog, &client);
+        GetWindowRect(dialog, &outer);
+        GetWindowRect(data->owner, &parent);
+        const int frameWidth = outer.right - outer.left - client.right;
+        const int frameHeight = outer.bottom - outer.top - client.bottom;
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(data->owner, MONITOR_DEFAULTTONEAREST), &monitor);
+        const int width =
+            std::min(scale(480), static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) - frameWidth);
+        const int margin = scale(16);
+        const int textLeft = margin + (icon ? scale(44) : 0);
+        const int textWidth = std::max(scale(120), width - textLeft - margin);
+        RECT measured{0, 0, std::max(1, textWidth - GetSystemMetrics(SM_CXVSCROLL) - scale(4)), 0};
+        const auto dc = GetDC(dialog);
+        if (dc) {
+            const auto previous =
+                SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0)));
+            DrawTextW(dc, data->text, -1, &measured, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, previous);
+            ReleaseDC(dialog, dc);
+        }
+        const int maxTextHeight =
+            std::max(scale(48),
+                     static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top) - frameHeight - scale(96));
+        const int textHeight =
+            std::clamp(static_cast<int>(measured.bottom) + scale(12), scale(48), maxTextHeight);
+        const int height = textHeight + scale(76);
+        const int windowWidth = width + frameWidth;
+        const int windowHeight = height + frameHeight;
+        const int x = std::clamp(parent.left + (parent.right - parent.left - windowWidth) / 2,
+                                 monitor.rcWork.left, monitor.rcWork.right - windowWidth);
+        const int y = std::clamp(parent.top + (parent.bottom - parent.top - windowHeight) / 2,
+                                 monitor.rcWork.top, monitor.rcWork.bottom - windowHeight);
+        SetWindowPos(dialog, nullptr, x, y, windowWidth, windowHeight, SWP_NOZORDER);
+        MoveWindow(GetDlgItem(dialog, IDC_MESSAGE_ICON), margin, margin, scale(32), scale(32), TRUE);
+        MoveWindow(GetDlgItem(dialog, IDC_MESSAGE_TEXT), textLeft, margin, textWidth, textHeight, TRUE);
+        ShowScrollBar(GetDlgItem(dialog, IDC_MESSAGE_TEXT), SB_VERT,
+                      static_cast<int>(measured.bottom) + scale(12) > textHeight);
+        const int buttonWidth = scale(88), gap = scale(8);
+        int left = width - margin - static_cast<int>(shown.size()) * (buttonWidth + gap) + gap;
+        for (const auto id : shown) {
+            MoveWindow(GetDlgItem(dialog, id), left, height - margin - scale(28), buttonWidth, scale(28),
+                       TRUE);
+            left += buttonWidth + gap;
+        }
+        app.themeDialog(dialog);
+        const auto defaultIndex = std::min<size_t>((data->type & MB_DEFMASK) >> 8, shown.size() - 1);
+        const auto defaultId = shown[defaultIndex];
+        SendMessageW(dialog, DM_SETDEFID, defaultId, 0);
+        SendDlgItemMessageW(dialog, defaultId, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+        if (buttons == MB_YESNO)
+            EnableMenuItem(GetSystemMenu(dialog, FALSE), SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
+        SetFocus(GetDlgItem(dialog, defaultId));
+        return FALSE;
+    }
+    if (!data)
+        return FALSE;
+    if (message == WM_SETTINGCHANGE || message == WM_SYSCOLORCHANGE || message == WM_THEMECHANGED) {
+        data->app->updateColors();
+        data->app->themeDialog(dialog);
+    }
+    const auto buttons = data->type & MB_TYPEMASK;
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
+        if (buttons != MB_YESNO)
+            EndDialog(dialog, buttons == MB_OK ? IDOK : IDCANCEL);
+        return TRUE;
+    }
+    if (message == WM_COMMAND && HIWORD(wParam) == BN_CLICKED) {
+        const auto id = LOWORD(wParam);
+        if ((id == IDOK || id == IDYES || id == IDNO) && IsWindowVisible(GetDlgItem(dialog, id))) {
+            EndDialog(dialog, id);
+            return TRUE;
+        }
+    }
+    return data->app->dialogMessage(dialog, message, wParam, lParam);
+}
+
 void App::themeDialog(HWND dialog) {
     const BOOL dark = highContrast_ ? FALSE : TRUE;
     DwmSetWindowAttribute(dialog, 20, &dark, sizeof(dark));
@@ -1058,7 +1252,7 @@ void App::themeDialog(HWND dialog) {
         SetWindowTheme(child, highContrast_ ? nullptr : L"DarkMode_Explorer", nullptr);
         wchar_t name[32]{};
         GetClassNameW(child, name, 32);
-        if (_wcsicmp(name, L"Edit") == 0)
+        if (_wcsicmp(name, L"Edit") == 0 && GetDlgCtrlID(child) != IDC_MESSAGE_TEXT)
             SetWindowSubclass(child, dialogEditProc, 1, reinterpret_cast<DWORD_PTR>(this));
         if (_wcsicmp(name, WC_LISTVIEWW) == 0) {
             ListView_SetBkColor(child, highContrast_ ? background_ : surface_);
@@ -1083,7 +1277,8 @@ INT_PTR App::dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
         wchar_t name[32]{};
         if (message != WM_CTLCOLORDLG)
             GetClassNameW(reinterpret_cast<HWND>(lParam), name, 32);
-        const bool input = _wcsicmp(name, L"Edit") == 0;
+        const bool input =
+            _wcsicmp(name, L"Edit") == 0 && GetDlgCtrlID(reinterpret_cast<HWND>(lParam)) != IDC_MESSAGE_TEXT;
         const bool disabled = message != WM_CTLCOLORDLG && !IsWindowEnabled(reinterpret_cast<HWND>(lParam));
         const auto dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, disabled ? (highContrast_ ? GetSysColor(COLOR_GRAYTEXT) : muted_) : foreground_);
@@ -1224,7 +1419,7 @@ void App::defaultApps() {
     defaultsWindow_ = CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_DEFAULTS), window_, defaultsProc,
                                          reinterpret_cast<LPARAM>(this));
     if (!defaultsWindow_) {
-        MessageBoxW(window_, L"The default file guide could not open. Windows Settings will open instead.",
+        showMessage(window_, L"The default file guide could not open. Windows Settings will open instead.",
                     L"Default apps", MB_OK | MB_ICONINFORMATION);
         openDefaultSettings();
         return;
@@ -1370,7 +1565,7 @@ void App::openDefaultSettings() {
         result = reinterpret_cast<INT_PTR>(
             ShellExecuteW(window_, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL));
     if (result <= 32)
-        MessageBoxW(window_,
+        showMessage(window_,
                     L"Open Windows Settings > Apps > Default apps and choose OpenNotepad for the file types "
                     L"you want.",
                     L"Default apps", MB_OK | MB_ICONINFORMATION);
@@ -1389,7 +1584,7 @@ void App::offerDefaultApps() {
     {
         FlagScope deciding(manualSaving_);
         choice =
-            MessageBoxW(window_,
+            showMessage(window_,
                         L"Review recommended defaults for .txt, .text, .log, .md, and .markdown files?\n\n"
                         L"Windows confirms each change. Configuration files are optional; CSV/TSV are best "
                         L"kept with a spreadsheet. You can return later from File "
@@ -1407,28 +1602,7 @@ INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPA
         app = reinterpret_cast<App *>(lParam);
         app->settingsWindow_ = dialog;
         SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(app));
-        const auto fonts = Settings::fontNames();
-        for (const auto &name : fonts)
-            SendDlgItemMessageW(dialog, IDC_FONTS, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
-        const auto selectedFont =
-            SendDlgItemMessageW(dialog, IDC_FONTS, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
-                                reinterpret_cast<LPARAM>(app->settings_.font.c_str()));
-        SendDlgItemMessageW(dialog, IDC_FONTS, CB_SETCURSEL, selectedFont == CB_ERR ? 0 : selectedFont, 0);
-        SendDlgItemMessageW(dialog, IDC_FONTS, CB_SETMINVISIBLE, 12, 0);
-        const auto fontControl = GetDlgItem(dialog, IDC_FONTS);
-        const auto fontDc = GetDC(fontControl);
-        const auto previousFont =
-            SelectObject(fontDc, reinterpret_cast<HFONT>(SendMessageW(fontControl, WM_GETFONT, 0, 0)));
-        RECT fontRect{};
-        GetWindowRect(fontControl, &fontRect);
-        int fontWidth = fontRect.right - fontRect.left;
-        for (const auto &name : fonts) {
-            SIZE size{};
-            GetTextExtentPoint32W(fontDc, name.c_str(), static_cast<int>(name.size()), &size);
-            fontWidth = std::max(fontWidth, static_cast<int>(size.cx) + app->px(32));
-        }
-        SelectObject(fontDc, previousFont);
-        ReleaseDC(fontControl, fontDc);
+        app->populateFonts(dialog);
         for (int size = 10; size <= 48; ++size) {
             const auto label = std::to_wstring(size);
             SendDlgItemMessageW(dialog, IDC_SIZES, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
@@ -1443,16 +1617,13 @@ INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPA
                                                                : 1,
                             0);
         CheckDlgButton(dialog, IDC_WRAP, app->settings_.wrap ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, IDC_SMOOTH_SCROLL, app->settings_.smoothScroll ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dialog, IDC_AUTOSAVE, app->settings_.autoSave ? BST_CHECKED : BST_UNCHECKED);
         RECT anchor{}, rect{};
         GetWindowRect(GetDlgItem(app->window_, Preferences), &anchor);
         GetWindowRect(dialog, &rect);
         MONITORINFO monitor{sizeof(monitor)};
         GetMonitorInfoW(MonitorFromWindow(app->window_, MONITOR_DEFAULTTONEAREST), &monitor);
-        SendMessageW(
-            fontControl, CB_SETDROPPEDWIDTH,
-            std::min(fontWidth, static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) - app->px(16)),
-            0);
         const LONG x =
             std::clamp(anchor.right - rect.right + rect.left, monitor.rcWork.left,
                        std::max(monitor.rcWork.left, monitor.rcWork.right - rect.right + rect.left));
@@ -1470,6 +1641,8 @@ INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPA
     }
     if (!app)
         return FALSE;
+    if (message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE)
+        app->populateFonts(dialog);
     if (const auto themed = app->dialogMessage(dialog, message, wParam, lParam))
         return themed;
     if (message == WM_DRAWITEM) {
@@ -1507,13 +1680,26 @@ INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPA
     if (message == WM_NCDESTROY)
         app->settingsWindow_ = nullptr;
     if (message == WM_COMMAND) {
-        if (LOWORD(wParam) == IDC_AUTOSAVE) {
+        if (LOWORD(wParam) == IDC_WINDOWS_FONTS) {
+            const auto result = reinterpret_cast<INT_PTR>(
+                ShellExecuteW(dialog, L"open", L"ms-settings:fonts", nullptr, nullptr, SW_SHOWNORMAL));
+            if (result <= 32)
+                app->showMessage(
+                    dialog,
+                    L"Install the downloaded font in Windows Settings > Personalization > Fonts. "
+                    L"Installed fonts appear in this list automatically.",
+                    L"Windows fonts", MB_OK | MB_ICONINFORMATION);
+        } else if (LOWORD(wParam) == IDC_AUTOSAVE) {
             app->settings_.autoSave = IsDlgButtonChecked(dialog, IDC_AUTOSAVE) == BST_CHECKED;
             app->autoSaveError_ = false;
             app->persistSettings();
             if (app->settings_.autoSave)
                 app->deadline_ = GetTickCount64() + 100;
             app->updateStatus();
+        } else if (LOWORD(wParam) == IDC_SMOOTH_SCROLL) {
+            app->stopSmoothScroll();
+            app->settings_.smoothScroll = IsDlgButtonChecked(dialog, IDC_SMOOTH_SCROLL) == BST_CHECKED;
+            app->persistSettings();
         } else if (LOWORD(wParam) == IDC_WRAP) {
             app->settings_.wrap = IsDlgButtonChecked(dialog, IDC_WRAP) == BST_CHECKED;
             app->applyAppearance();
@@ -1537,6 +1723,7 @@ INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPA
 }
 
 void App::command(int id) {
+    stopSmoothScroll();
     if (id >= RecentFirst && id < RecentFirst + static_cast<int>(settings_.recent.size())) {
         const auto path = settings_.recent[static_cast<size_t>(id - RecentFirst)].path;
         if (confirmDiscard())
@@ -1561,7 +1748,7 @@ void App::command(int id) {
         break;
     case RecoverDraft:
         if (!openDraft(true))
-            MessageBoxW(window_,
+            showMessage(window_,
                         L"No saved note is available. Notes open in another window are not recovered.",
                         L"Recovery", MB_OK | MB_ICONINFORMATION);
         break;
@@ -1667,12 +1854,12 @@ void App::command(int id) {
         settings_.clearHistory();
         historyCleared_ = true;
         if (persistSettings())
-            MessageBoxW(window_, L"Recent files and saved reading positions have been cleared.",
+            showMessage(window_, L"Recent files and saved reading positions have been cleared.",
                         L"OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
     case About:
-        MessageBoxW(window_,
-                    L"OpenNotepad 0.1.4\n\nA minimal, native Windows text reader and editor.\n"
+        showMessage(window_,
+                    L"OpenNotepad 0.1.5\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"
@@ -1711,7 +1898,7 @@ void App::command(int id) {
 void App::showError(const std::exception &error) {
     const std::string message = error.what();
     std::wstring text(message.begin(), message.end());
-    MessageBoxW(window_, text.c_str(), L"OpenNotepad", MB_OK | MB_ICONWARNING);
+    showMessage(window_, text.c_str(), L"OpenNotepad", MB_OK | MB_ICONWARNING);
 }
 
 std::wstring App::editorText() const {
@@ -1740,13 +1927,14 @@ void App::rememberPosition() {
 }
 
 void App::open(const std::filesystem::path &path) {
+    stopSmoothScroll();
     FlagScope opening(manualSaving_);
     try {
         Document next;
         try {
             next = Document::open(path);
         } catch (const LegacyEncodingRequired &) {
-            if (MessageBoxW(window_,
+            if (showMessage(window_,
                             L"This file is not valid UTF-8. Try opening it as Windows-1252?\n\n"
                             L"No changes will be saved unless you choose Save.",
                             L"Choose text encoding", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
@@ -1874,7 +2062,7 @@ bool App::saveDocument(bool saveAs) {
     if (!document_.path.empty() &&
         _wcsicmp(std::filesystem::absolute(target).c_str(), document_.path.c_str()) == 0 &&
         document_.changedOnDisk()) {
-        const int choice = MessageBoxW(
+        const int choice = showMessage(
             window_,
             L"This file changed outside OpenNotepad.\n\n"
             L"Overwrite it with your text? Choose No to save a separate copy, or Cancel to return.",
@@ -1891,7 +2079,7 @@ bool App::saveDocument(bool saveAs) {
             std::wstring warning = L"This file uses mixed line endings. Saving these changes will use ";
             warning += lineEndingName(document_.lineEnding);
             warning += L" throughout. Continue?";
-            if (MessageBoxW(window_, warning.c_str(), L"Line endings",
+            if (showMessage(window_, warning.c_str(), L"Line endings",
                             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return false;
         }
@@ -1918,7 +2106,7 @@ bool App::confirmDiscard(bool *discard) {
     int choice;
     {
         FlagScope deciding(manualSaving_);
-        choice = MessageBoxW(window_,
+        choice = showMessage(window_,
                              L"Save your changes before continuing?\n\n"
                              L"Choose No to discard them, or Cancel to keep working.",
                              L"Unsaved changes", MB_YESNOCANCEL | MB_ICONQUESTION);
@@ -2007,12 +2195,147 @@ void App::zoom(int delta) {
     applyAppearance();
 }
 
+void App::stopSmoothScroll() {
+    if (scroll_.active())
+        KillTimer(window_, smoothScrollTimer);
+    scroll_.stop();
+    scrollDirection_ = 0;
+}
+
+bool App::smoothWheel(WPARAM wParam) {
+    const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+    if (!settings_.smoothScroll || loading_ || manualSaving_ || IsIconic(window_) || delta == 0 ||
+        delta % WHEEL_DELTA != 0 ||
+        (GET_KEYSTATE_WPARAM(wParam) & (MK_CONTROL | MK_SHIFT | MK_LBUTTON | MK_MBUTTON | MK_RBUTTON)))
+        return false;
+
+    UINT lines = 0;
+    if (!SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0) || lines == 0)
+        return false;
+    SCROLLINFO range{sizeof(range), SIF_RANGE | SIF_PAGE | SIF_POS};
+    if (GetScrollInfo(editor_, SB_VERT, &range)) {
+        const auto bottom =
+            std::max<long long>(range.nMin, static_cast<long long>(range.nMax) - range.nPage + 1);
+        if (bottom <= range.nMin)
+            return false;
+        if ((delta > 0 && range.nPos <= range.nMin) || (delta < 0 && range.nPos >= bottom)) {
+            stopSmoothScroll();
+            return true;
+        }
+    }
+
+    POINT from{};
+    SendMessageW(editor_, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&from));
+    const int direction = delta < 0 ? 1 : -1;
+    const POINT base = scroll_.active() && direction == scrollDirection_ ? scroll_.target() : from;
+    POINT target{};
+    {
+        FlagScope adjusting(adjustingScroll_);
+        // Ask RichEdit for the destination using the system wheel distance and its own layout/limits.
+        // Do not forward WM_MOUSEWHEEL: some RichEdit builds queue their own animation for that message.
+        // Suppress painting while probing, then animate from the currently displayed position.
+        SendMessageW(editor_, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(editor_, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&base));
+        if (lines == WHEEL_PAGESCROLL) {
+            for (int notch = 0; notch < std::abs(delta / WHEEL_DELTA); ++notch)
+                SendMessageW(editor_, EM_SCROLL, delta < 0 ? SB_PAGEDOWN : SB_PAGEUP, 0);
+        } else {
+            const auto distance = -static_cast<long long>(delta / WHEEL_DELTA) * lines;
+            const auto bounded = std::clamp<long long>(distance, LONG_MIN, LONG_MAX);
+            SendMessageW(editor_, EM_LINESCROLL, 0, static_cast<LPARAM>(bounded));
+        }
+        SendMessageW(editor_, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&target));
+        SendMessageW(editor_, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&from));
+        SendMessageW(editor_, WM_SETREDRAW, TRUE, 0);
+    }
+    RedrawWindow(editor_, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+    if (target.x != from.x || !systemAnimations_) {
+        stopSmoothScroll();
+        FlagScope adjusting(adjustingScroll_);
+        SendMessageW(editor_, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&target));
+        return true;
+    }
+    scroll_.start(from, target, GetTickCount64());
+    scrollApplied_ = from;
+    scrollDirection_ = direction;
+    if (!scroll_.active()) {
+        KillTimer(window_, smoothScrollTimer);
+        scrollDirection_ = 0;
+        return true;
+    }
+    if (!SetTimer(window_, smoothScrollTimer, 16, nullptr)) {
+        stopSmoothScroll();
+        FlagScope adjusting(adjustingScroll_);
+        SendMessageW(editor_, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&target));
+    }
+    return true;
+}
+
+void App::animateScroll() {
+    if (!scroll_.active() || !settings_.smoothScroll || !systemAnimations_ || loading_ || manualSaving_ ||
+        IsIconic(window_)) {
+        stopSmoothScroll();
+        return;
+    }
+    POINT current{};
+    SendMessageW(editor_, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&current));
+    if (current.x != scrollApplied_.x || current.y != scrollApplied_.y) {
+        stopSmoothScroll();
+        return;
+    }
+    const auto now = GetTickCount64();
+    const auto position = scroll_.position(now);
+    if (position.x != current.x || position.y != current.y) {
+        FlagScope adjusting(adjustingScroll_);
+        SendMessageW(editor_, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&position));
+        SendMessageW(editor_, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scrollApplied_));
+    }
+    if (scroll_.finished(now))
+        stopSmoothScroll();
+}
+
 LRESULT CALLBACK App::editProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR,
                                DWORD_PTR data) {
     auto &app = *reinterpret_cast<App *>(data);
     if (message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL)) {
+        app.stopSmoothScroll();
         app.zoom(GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1 : -1);
         return 0;
+    }
+    if (message == WM_MOUSEWHEEL) {
+        if (app.smoothWheel(wParam))
+            return 0;
+        app.stopSmoothScroll();
+    }
+    if (!app.adjustingScroll_) {
+        switch (message) {
+        case WM_KEYDOWN:
+        case WM_CHAR:
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+        case WM_NCLBUTTONDOWN:
+        case WM_KILLFOCUS:
+        case WM_SIZE:
+        case WM_MOUSEHWHEEL:
+        case WM_VSCROLL:
+        case WM_HSCROLL:
+        case WM_SETTEXT:
+        case WM_PASTE:
+        case WM_CUT:
+        case WM_CLEAR:
+        case EM_SETTEXTEX:
+        case EM_SETSEL:
+        case EM_EXSETSEL:
+        case EM_SETSCROLLPOS:
+        case EM_SCROLL:
+        case EM_LINESCROLL:
+        case EM_SCROLLCARET:
+        case EM_UNDO:
+        case EM_REDO:
+            app.stopSmoothScroll();
+            break;
+        }
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && app.reading_) {
         app.setReading(false);
@@ -2197,7 +2520,7 @@ bool App::findNext() {
         found = SendMessageW(editor_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
     }
     if (found < 0) {
-        MessageBoxW(findDialog_ ? findDialog_ : window_, L"No matching text was found.", L"Find",
+        showMessage(findDialog_ ? findDialog_ : window_, L"No matching text was found.", L"Find",
                     MB_OK | MB_ICONINFORMATION);
         return false;
     }
@@ -2239,7 +2562,7 @@ void App::replaceAll() {
     InvalidateRect(editor_, nullptr, TRUE);
     const auto message =
         std::to_wstring(count) + (count == 1 ? L" replacement made." : L" replacements made.");
-    MessageBoxW(findDialog_, message.c_str(), L"Replace all", MB_OK | MB_ICONINFORMATION);
+    showMessage(findDialog_, message.c_str(), L"Replace all", MB_OK | MB_ICONINFORMATION);
 }
 
 } // namespace onp

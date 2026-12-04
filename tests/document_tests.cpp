@@ -1,4 +1,5 @@
 #include "document.h"
+#include "scroll.h"
 #include "settings.h"
 
 #include <windows.h>
@@ -8,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <thread>
 
 namespace {
@@ -154,6 +156,7 @@ void history() {
     onp::Settings settings;
     check(settings.fontSize == 12, "Default text size should stay compact.");
     check(settings.lineHeight == 120, "Default line spacing should stay compact.");
+    check(settings.smoothScroll, "Smooth scrolling should be enabled by default.");
     for (int i = 0; i < 12; ++i) {
         settings.remember(L"C:\\sample\\" + std::to_wstring(i) + L".txt", i * 10);
     }
@@ -240,6 +243,7 @@ void preferences(const std::filesystem::path &folder) {
     check(lock != INVALID_HANDLE_VALUE, "Could not lock preferences fixture.");
     settings.fontSize = 24;
     settings.autoSave = false;
+    settings.smoothScroll = false;
     settings.defaultPromptShown = true;
     settings.recent.clear();
     const bool savedWhileLocked = settings.save();
@@ -251,7 +255,8 @@ void preferences(const std::filesystem::path &folder) {
     check(loaded.recent.size() == 1 && loaded.fontSize == 12, "A failed save lost preferences or history.");
     check(settings.save(), "Preferences did not save after the lock was released.");
     loaded = onp::Settings::load();
-    check(loaded.recent.empty() && loaded.fontSize == 24 && !loaded.autoSave && loaded.defaultPromptShown,
+    check(loaded.recent.empty() && loaded.fontSize == 24 && !loaded.autoSave && !loaded.smoothScroll &&
+              loaded.defaultPromptShown,
           "The complete preference transaction did not become visible.");
     olderWindow.fontSize = 18;
     check(olderWindow.save(), "An older window could not save its preferences.");
@@ -259,6 +264,8 @@ void preferences(const std::filesystem::path &folder) {
           "An older window reset the persisted first-launch default-app decision.");
     check(onp::Settings::load().fontSize == 18,
           "Preserving the first-launch decision prevented other preference updates.");
+    check(!onp::Settings::load().smoothScroll,
+          "An older window overwrote another window's smooth-scrolling preference.");
     std::atomic<int> failures{0};
     std::vector<std::thread> writers;
     for (int index = 0; index < 4; ++index) {
@@ -372,6 +379,48 @@ void multiWindowPreferences(const std::filesystem::path &folder) {
     SetEnvironmentVariableW(L"OPENNOTEPAD_DATA_DIR", nullptr);
 }
 
+void scrollAnimation() {
+    onp::ScrollAnimation animation;
+    check(!animation.active() && animation.finished(0), "An idle scroll animation is not finished.");
+    animation.start({7, 0}, {7, 120}, 1000);
+    check(animation.active(), "A nonzero scroll did not start its animation.");
+    check(animation.position(999).y == 0 && animation.position(1000).y == 0,
+          "A new animation jumped before its starting time.");
+    check(animation.position(1060).y == 105, "Scroll easing is not the intended short cubic ease-out.");
+    LONG previous = 0;
+    for (ULONGLONG time = 1000; time <= 1120; time += 10) {
+        const auto point = animation.position(time);
+        check(point.x == 7 && point.y >= previous && point.y <= 120,
+              "A downward scroll changed its horizontal position, reversed, or overshot.");
+        previous = point.y;
+    }
+    check(animation.finished(1120) && animation.position(1200).y == 120,
+          "A completed animation did not settle exactly at the native destination.");
+    animation.start({7, 120}, {7, 0}, 2000);
+    previous = 120;
+    for (ULONGLONG time = 2000; time <= 2120; time += 10) {
+        const auto point = animation.position(time);
+        check(point.x == 7 && point.y <= previous && point.y >= 0,
+              "An upward scroll reversed or overshot its destination.");
+        previous = point.y;
+    }
+    animation.start({0, 0}, {0, 120}, 3000);
+    const auto midway = animation.position(3060);
+    animation.start(midway, {0, 240}, 3060);
+    check(animation.position(3060).y == midway.y && animation.position(3180).y == 240,
+          "Retargeting a scroll introduced a jump or lost the accumulated destination.");
+    animation.stop();
+    check(!animation.active() && animation.finished(3060), "Stopping a scroll left an active animation.");
+    animation.start({0, 10}, {0, 10}, 4000);
+    check(!animation.active(), "A clamped or zero-distance scroll started an unnecessary animation.");
+    const auto low = (std::numeric_limits<LONG>::min)();
+    const auto high = (std::numeric_limits<LONG>::max)();
+    animation.start({0, low}, {0, high}, 5000);
+    check(animation.position(5000).y == low && animation.position(5120).y == high &&
+              animation.position(5060).y > 0,
+          "Large virtual scroll coordinates overflowed during interpolation.");
+}
+
 void associationRecommendations() {
     const auto associations = onp::Settings::fileAssociations();
     check(associations.size() == 14, "The default-file guide lost a supported file type.");
@@ -454,6 +503,7 @@ int main() {
         preferences(sandbox.path);
         multiWindowPreferences(sandbox.path);
         associationRecommendations();
+        scrollAnimation();
         concurrentReaders(sandbox.path);
         std::cout << checks << " checks passed.\n";
         return 0;

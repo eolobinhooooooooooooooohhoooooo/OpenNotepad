@@ -170,6 +170,7 @@ Settings Settings::load() {
             settings.lineHeight = 120;
     }
     settings.wrap = number(file, L"Wrap", 1, 0, 1) != 0;
+    settings.smoothScroll = number(file, L"SmoothScroll", 1, 0, 1) != 0;
     settings.autoSave = number(file, L"AutoSave", 1, 0, 1) != 0;
     settings.defaultPromptShown =
         GetPrivateProfileIntW(L"Application", L"DefaultPromptShown", 0, file.c_str()) != 0;
@@ -207,6 +208,7 @@ bool Settings::save() {
         merge(&Settings::fontSize);
         merge(&Settings::lineHeight);
         merge(&Settings::wrap);
+        merge(&Settings::smoothScroll);
         merge(&Settings::autoSave);
         merge(&Settings::windowWidth);
         merge(&Settings::windowHeight);
@@ -248,6 +250,7 @@ bool Settings::save() {
         append(L"FontSize", merged.fontSize);
         append(L"LineHeight", merged.lineHeight);
         append(L"Wrap", merged.wrap ? 1 : 0);
+        append(L"SmoothScroll", merged.smoothScroll ? 1 : 0);
         append(L"AutoSave", merged.autoSave ? 1 : 0);
         append(L"WindowWidth", merged.windowWidth);
         append(L"WindowHeight", merged.windowHeight);

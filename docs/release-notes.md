@@ -1,8 +1,11 @@
-## OpenNotepad 0.1.4
+## OpenNotepad 0.1.5
 
 A compact title bar with action icons, a centered document title and window controls.
 
 - Integrated one-row title and toolbar layout with neutral colors and settings panel.
+- Optional 120 ms ease-out mouse-wheel smoothing uses native text layout and Windows wheel speed, with one timer only while moving. Precision input stays native; keyboard, scrollbar, zoom, resize, and document changes interrupt the animation. Windows reduced-animation preferences are respected.
+- The font picker lists Windows-installed families, refreshes after font installation or returning to Settings, and includes an Install fonts shortcut. Downloaded TTF/OTF fonts must first be installed in Windows; no font files are copied or bundled by the app.
+- Save/discard confirmations, errors, informational messages, and About now use the app's themed, keyboard-accessible dialogs. Default actions and safe cancellation are preserved; long messages remain selectable and scrollable. Windows-owned file pickers and Settings pages remain native.
 - Larger, antialiased Windows toolbar icons, consistent 36-pixel action targets, rounded hover states, and a clearer title showing the document and app name. Native icon-font and vector fallbacks keep Windows 10 compatibility without downloading fonts. Existing document typography preferences are preserved.
 - Autosave is on by default. Pause in typing to save; turn it off in Settings.
 - Unsaved notes and external conflicts keep a local recovery draft. On the next launch, drafts are recovered as editable, still-unsaved text.

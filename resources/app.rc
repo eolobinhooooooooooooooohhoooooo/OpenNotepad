@@ -6,8 +6,8 @@ IDI_APP ICON "app.ico"
 1 RT_MANIFEST "app.manifest"
 
 1 VERSIONINFO
- FILEVERSION 0,1,4,0
- PRODUCTVERSION 0,1,4,0
+ FILEVERSION 0,1,5,0
+ PRODUCTVERSION 0,1,5,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "OpenNotepad contributors"
             VALUE "FileDescription", "OpenNotepad"
-            VALUE "FileVersion", "0.1.4"
+            VALUE "FileVersion", "0.1.5"
             VALUE "InternalName", "OpenNotepad"
             VALUE "OriginalFilename", "OpenNotepad.exe"
             VALUE "ProductName", "OpenNotepad"
-            VALUE "ProductVersion", "0.1.4"
+            VALUE "ProductVersion", "0.1.5"
         END
     END
     BLOCK "VarFileInfo"
@@ -47,7 +47,7 @@ BEGIN
     PUSHBUTTON "Done", IDCANCEL, 378, 280, 58, 18
 END
 
-IDD_SETTINGS DIALOGEX 0, 0, 292, 218
+IDD_SETTINGS DIALOGEX 0, 0, 292, 234
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings"
 FONT 9, "Segoe UI"
@@ -60,10 +60,25 @@ BEGIN
     LTEXT "Line spacing", -1, 16, 84, 72, 12
     COMBOBOX IDC_SPACING, 96, 82, 174, 80, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_TABSTOP
     CONTROL "Word wrap", IDC_WRAP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 96, 109, 174, 12
-    LTEXT "SAVING", -1, 16, 135, 120, 10
-    CONTROL "Save changes automatically", IDC_AUTOSAVE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 151, 246, 12
-    LTEXT "Unnamed notes are kept as local drafts.", -1, 16, 168, 246, 12
-    DEFPUSHBUTTON "Done", IDC_DONE, 216, 186, 54, 18
+    PUSHBUTTON "Install fonts...", IDC_WINDOWS_FONTS, 16, 109, 72, 18
+    CONTROL "Smooth scrolling", IDC_SMOOTH_SCROLL, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 96, 125, 174, 12
+    LTEXT "SAVING", -1, 16, 151, 120, 10
+    CONTROL "Save changes automatically", IDC_AUTOSAVE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 167, 246, 12
+    LTEXT "Unnamed notes are kept as local drafts.", -1, 16, 184, 246, 12
+    DEFPUSHBUTTON "Done", IDC_DONE, 216, 202, 54, 18
+END
+
+IDD_MESSAGE DIALOGEX 0, 0, 340, 140
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "OpenNotepad"
+FONT 9, "Segoe UI"
+BEGIN
+    ICON "", IDC_MESSAGE_ICON, 12, 16, 24, 24
+    CONTROL "", IDC_MESSAGE_TEXT, "Edit", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_TABSTOP, 44, 16, 284, 80
+    PUSHBUTTON "&OK", IDOK, 252, 110, 64, 20
+    PUSHBUTTON "&Yes", IDYES, 108, 110, 64, 20
+    PUSHBUTTON "&No", IDNO, 180, 110, 64, 20
+    PUSHBUTTON "&Cancel", IDCANCEL, 252, 110, 64, 20
 END
 
 IDD_FIND DIALOGEX 0, 0, 300, 124
