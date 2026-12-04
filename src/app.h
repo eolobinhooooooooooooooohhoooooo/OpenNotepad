@@ -48,7 +48,9 @@ class App {
     void fileMenu();
     void settingsDialog();
     void populateFonts(HWND dialog);
-    int showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type);
+    int showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type,
+                    const wchar_t *yes = L"&Yes", const wchar_t *no = L"&No");
+    void showNotice(std::wstring text);
     void themeDialog(HWND dialog);
     INT_PTR dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     bool persistSettings();
@@ -56,7 +58,6 @@ class App {
     void openDefaultSettings();
     void refreshDefaultApps();
     void layoutDefaultApps();
-    void offerDefaultApps();
     void showMenu(HMENU menu, HWND anchor);
     void open(const std::filesystem::path &path);
     bool openDraft(bool confirm = false);
@@ -112,6 +113,8 @@ class App {
     bool adjustingScroll_ = false;
     bool systemAnimations_ = true;
     std::wstring saveState_;
+    std::wstring notice_;
+    ULONGLONG noticeUntil_ = 0;
     bool reading_ = false;
     bool pinned_ = false;
     bool loading_ = false;

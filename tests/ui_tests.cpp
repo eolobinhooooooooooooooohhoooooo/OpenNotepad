@@ -237,7 +237,10 @@ void failurePaths(const std::wstring &executable) {
     check(waitFor([&] { return text(GetDlgItem(secondWindow, 100)) == L"After cleanup failure"; }),
           "The older history window did not open.");
     PostMessageW(window, WM_COMMAND, onp::ClearHistory, 0);
-    acknowledge(test.process.dwProcessId, L"OpenNotepad");
+    check(waitFor([&] { return text(GetDlgItem(window, onp::AutoSaveSetting)) == L"History cleared"; }),
+          "Clearing history did not provide nonmodal feedback.");
+    check(dialogFor(test.process.dwProcessId, L"OpenNotepad") == nullptr,
+          "Clearing history opened an unnecessary confirmation.");
     check(onp::Settings::load().recent.empty(), "History was not cleared before the stale window closed.");
     SendMessageW(secondWindow, WM_CLOSE, 0, 0);
     check(WaitForSingleObject(second.process.hProcess, 5000) == WAIT_OBJECT_0,
@@ -267,7 +270,8 @@ void cancellationPaths(const std::wstring &executable) {
     checkMessageAppearance(prompt);
     check(IsWindowVisible(GetDlgItem(prompt, IDYES)) && IsWindowVisible(GetDlgItem(prompt, IDNO)) &&
               IsWindowVisible(GetDlgItem(prompt, IDCANCEL)) &&
-              LOWORD(SendMessageW(prompt, DM_GETDEFID, 0, 0)) == IDYES,
+              LOWORD(SendMessageW(prompt, DM_GETDEFID, 0, 0)) == IDYES &&
+              text(GetDlgItem(prompt, IDYES)) == L"&Save" && text(GetDlgItem(prompt, IDNO)) == L"&Discard",
           "The themed save prompt lost its Yes/No/Cancel actions or default action.");
     SendMessageW(prompt, WM_COMMAND, IDCANCEL, 0);
     check(text(editor) == pending && draftCount(drafts) == 1,
@@ -299,7 +303,10 @@ void cancellationPaths(const std::wstring &executable) {
     check(waitFor([&] { return text(editor) == pending; }), "Cancelling Open lost crash recovery.");
 
     PostMessageW(window, WM_COMMAND, onp::RecoverDraft, 0);
-    acknowledge(test.process.dwProcessId, L"Recovery");
+    check(waitFor([&] { return text(GetDlgItem(window, onp::AutoSaveSetting)) == L"No saved note"; }),
+          "An empty recovery search did not provide nonmodal feedback.");
+    check(dialogFor(test.process.dwProcessId, L"Recovery") == nullptr,
+          "An empty recovery search opened an unnecessary modal message.");
     check(text(editor) == pending && draftCount(drafts) == 1,
           "An empty recovery search discarded the current note or its recovery draft.");
 
@@ -507,9 +514,13 @@ void checkMessageAppearance(HWND dialog) {
         check(dark != FALSE, "A themed application message has a light title bar.");
     const auto body = GetDlgItem(dialog, IDC_MESSAGE_TEXT);
     check(body != nullptr, "An application message used an unthemed system message box.");
-    check((GetWindowLongPtrW(body, GWL_STYLE) & (ES_READONLY | WS_BORDER)) == ES_READONLY &&
-              (GetWindowLongPtrW(body, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) == 0,
-          "Application message text is editable or has an unthemed input border.");
+    wchar_t bodyClass[32]{};
+    GetClassNameW(body, bodyClass, 32);
+    check(_wcsicmp(bodyClass, L"Static") == 0 &&
+              (GetWindowLongPtrW(body, GWL_STYLE) & (WS_BORDER | WS_VSCROLL | WS_TABSTOP)) == 0 &&
+              (GetWindowLongPtrW(body, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) == 0 &&
+              (GetWindowLongPtrW(GetDlgItem(dialog, IDC_MESSAGE_DETAILS), GWL_STYLE) & WS_VISIBLE) == 0,
+          "A short application message looks like an editable, bordered or scrolling input.");
     RECT client{}, bounds{};
     GetClientRect(dialog, &client);
     GetWindowRect(body, &bounds);
@@ -925,20 +936,19 @@ void dialogs(const std::wstring &executable) {
     check(text(editor) == L"X alpha Alpha\nBeta",
           "Replace changed the wrong match or ignored case matching.");
     PostMessageW(find, WM_COMMAND, MAKEWPARAM(IDC_REPLACE_ALL, BN_CLICKED), 0);
-    HWND result = nullptr;
-    check(waitFor([&] {
-              result = dialogFor(test.process.dwProcessId, L"Replace all");
-              return result != nullptr;
-          }),
-          "Replace all did not report its result.");
-    checkMessageAppearance(result);
-    auto acknowledgement = GetDlgItem(result, IDOK);
-    if (!acknowledgement)
-        acknowledgement = GetDlgItem(result, IDCANCEL);
-    check(acknowledgement != nullptr, "The replacement result has no acknowledgement button.");
-    PostMessageW(acknowledgement, BM_CLICK, 0, 0);
-    check(waitFor([&] { return !IsWindow(result); }), "The replacement result did not close.");
+    check(waitFor([&] { return text(GetDlgItem(find, IDC_FIND_STATUS)) == L"1 replacement made."; }),
+          "Replace all did not report its result inline.");
+    check(dialogFor(test.process.dwProcessId, L"Replace all") == nullptr && IsWindowEnabled(find),
+          "Replace all opened an unnecessary blocking message.");
     check(text(editor) == L"X alpha X\nBeta", "Replace all did not preserve nonmatching case.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Absent needle"));
+    SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
+    check(text(GetDlgItem(find, IDC_FIND_STATUS)) == L"No matches" &&
+              dialogFor(test.process.dwProcessId, L"Find") == nullptr && IsWindowEnabled(find),
+          "An unsuccessful search did not stay inline and nonmodal.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"X"));
+    check(text(GetDlgItem(find, IDC_FIND_STATUS)).empty(),
+          "Editing the search left stale result text visible.");
     SendMessageW(find, WM_COMMAND, IDCANCEL, 0);
     check(!IsWindow(find), "Find and replace did not close.");
     SendMessageW(window, WM_COMMAND, onp::Preferences, 0);
@@ -976,8 +986,8 @@ void dialogs(const std::wstring &executable) {
           }),
           "The themed About dialog did not open.");
     checkMessageAppearance(about);
-    check(text(GetDlgItem(about, IDC_MESSAGE_TEXT)).find(L"Ctrl+mouse wheel") != std::wstring::npos,
-          "The themed message body truncated a long informational message.");
+    check(text(GetDlgItem(about, IDC_MESSAGE_TEXT)).find(L"MIT license") != std::wstring::npos,
+          "The concise About message lost its license information.");
     SendMessageW(about, WM_CLOSE, 0, 0);
     check(waitFor([&] { return !IsWindow(about); }),
           "The themed OK-only message did not close with its window close command.");
@@ -1345,18 +1355,15 @@ int wmain(int argc, wchar_t **argv) {
         editor = GetDlgItem(window, 100);
         check(waitFor([&] { return text(editor) == L"After prompt"; }), "History sample did not reopen.");
         PostMessageW(window, WM_COMMAND, onp::ClearHistory, 0);
-        HWND historyPrompt = nullptr;
-        HWND acknowledgement = nullptr;
-        check(waitFor([&] {
-                  historyPrompt = dialogFor(test.process.dwProcessId, L"OpenNotepad");
-                  acknowledgement = GetDlgItem(historyPrompt, IDOK);
-                  if (!acknowledgement)
-                      acknowledgement = GetDlgItem(historyPrompt, IDCANCEL);
-                  return historyPrompt && acknowledgement && IsWindowEnabled(acknowledgement);
-              }),
-              "History confirmation did not open.");
-        PostMessageW(acknowledgement, BM_CLICK, 0, 0);
-        check(waitFor([&] { return !IsWindow(historyPrompt); }, 10000), "History confirmation did not close.");
+        check(waitFor([&] { return text(GetDlgItem(window, onp::AutoSaveSetting)) == L"History cleared"; }),
+              "History clearing did not report its result inline.");
+        check(dialogFor(test.process.dwProcessId, L"OpenNotepad") == nullptr && IsWindowEnabled(window),
+              "History clearing opened an unnecessary blocking message.");
+        const bool previousAutosave = onp::Settings::load().autoSave;
+        SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
+        check(onp::Settings::load().autoSave == previousAutosave &&
+                  text(GetDlgItem(window, onp::AutoSaveSetting)) != L"History cleared",
+              "Dismissing a status notice unexpectedly changed autosave.");
         SendMessageW(window, WM_CLOSE, 0, 0);
         check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,
               "The history test window did not close.");
@@ -1364,23 +1371,12 @@ int wmain(int argc, wchar_t **argv) {
         test.crash();
         test.start(argv[1], {}, true);
         window = mainWindow(test.process.dwProcessId);
-        HWND firstRun = nullptr;
-        if (onp::Settings::hasDefaultAssociation()) {
-            check(waitFor([&] { return onp::Settings::load().defaultPromptShown; }),
-                  "Already-default startup did not persist the completed default-app decision.");
-            check(dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?") == nullptr,
-                  "First launch asked to become the default even though OpenNotepad is already selected.");
-            std::cout << "Already-default first launch did not show a default-app prompt.\n";
-        } else {
-            check(waitFor([&] {
-                      firstRun = dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?");
-                      return firstRun != nullptr;
-                  }),
-                  "First launch did not offer default-app settings.");
-            PostMessageW(firstRun, WM_COMMAND, IDNO, 0);
-            check(waitFor([&] { return !IsWindow(firstRun); }),
-                  "Declining the default-app offer did not close it.");
-        }
+        check(waitFor([&] { return onp::Settings::load().defaultPromptShown; }),
+              "Quiet first launch did not persist its state.");
+        check(dialogFor(test.process.dwProcessId, L"Make OpenNotepad your default?") == nullptr &&
+                  dialogFor(test.process.dwProcessId, L"Default text files") == nullptr &&
+                  IsWindowEnabled(window),
+              "Startup interrupted the editor with an unsolicited default-app prompt.");
         check(onp::Settings::load().defaultPromptShown, "The first-launch decision was not saved.");
         SendMessageW(window, WM_CLOSE, 0, 0);
         check(WaitForSingleObject(test.process.hProcess, 5000) == WAIT_OBJECT_0,

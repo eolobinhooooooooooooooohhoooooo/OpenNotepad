@@ -14,7 +14,7 @@ A native Windows text reader and editor with a dark theme and a full-window text
 
 Download **OpenNotepad-Setup.exe** from a release, select Install, and launch **OpenNotepad (Notepad)** from Start. Searching for **notepad** can find this shortcut after Windows indexes it. The installer picks the right build automatically. No .NET, extra runtime downloads, account, or administrator access required under normal Windows policies.
 
-On first launch, OpenNotepad offers a default-file guide, unless it is already selected for a supported format. The offer is shown only once. **File > Default apps** shows recommended text formats (`.txt`, `.text`, `.log`, `.md`, `.markdown`), their current Windows defaults, and optional configuration formats. CSV/TSV are marked as better suited to a spreadsheet; website and email links are not claimed. **Open Windows settings** opens the official confirmation page. Windows may require choosing each extension separately; the app and installer never force or silently change associations.
+OpenNotepad starts without default-app prompts. **File > Default apps** opens the optional guide to recommended text formats (`.txt`, `.text`, `.log`, `.md`, `.markdown`), current Windows defaults, and optional configuration formats. CSV/TSV are marked as better suited to a spreadsheet; website and email links are not claimed. **Open Windows settings** opens the official confirmation page. Windows may require choosing each extension separately; the app and installer never force or silently change associations.
 
 Targets Windows 10 and 11 on x86, x64, and ARM64 where applicable. See [tested compatibility and current limits](docs/compatibility.md). Unsigned releases may trigger Windows SmartScreen.
 
@@ -32,6 +32,7 @@ Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
 - All Windows-installed font families, automatic font-list refresh, and a Windows font-installation shortcut.
 - Optional smooth mouse-wheel scrolling, with native precision input and respect for Windows animation preferences.
 - App-themed confirmations and errors with safe keyboard defaults; Windows file pickers remain native.
+- Quiet inline search/replacement results and status feedback instead of routine confirmation popups.
 - UTF-8, UTF-16, and Windows-1252 with encoding and line-ending controls.
 - Local preferences, clearable recent files, and saved reading positions. No ads, telemetry, cloud, or AI.
 

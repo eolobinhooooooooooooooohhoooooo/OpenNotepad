@@ -217,6 +217,8 @@ struct MessageData {
     const wchar_t *text;
     const wchar_t *title;
     UINT type;
+    const wchar_t *yes;
+    const wchar_t *no;
 };
 
 int dialogPixels(HWND window, int value, int fallbackDpi) {
@@ -309,8 +311,10 @@ int App::run(int show, const std::filesystem::path &initialFile) {
     } else {
         openDraft();
     }
-    if (show != SW_HIDE && !settings_.defaultPromptShown)
-        offerDefaultApps();
+    if (show != SW_HIDE && !settings_.defaultPromptShown) {
+        settings_.defaultPromptShown = true;
+        persistSettings();
+    }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         if (defaultsWindow_ && IsDialogMessageW(defaultsWindow_, &message))
@@ -822,6 +826,8 @@ void App::layoutStatus() {
                             : !settings_.autoSave ? L"Auto Save off"
                             : autoSaveError_      ? L"Save paused"
                                                   : L"Auto Save";
+    if (!settingsError_ && !autoSaveError_ && GetTickCount64() < noticeUntil_)
+        autosave = notice_;
     std::vector<std::wstring> fields{
         autosave,
         L"Ln " + std::to_wstring(row + 1) + L", Col " + std::to_wstring(selection.cpMin - start + 1),
@@ -1242,10 +1248,17 @@ void App::populateFonts(HWND dialog) {
                  0);
 }
 
-int App::showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type) {
+void App::showNotice(std::wstring text) {
+    notice_ = std::move(text);
+    noticeUntil_ = GetTickCount64() + 4000;
+    updateStatus();
+}
+
+int App::showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT type, const wchar_t *yes,
+                     const wchar_t *no) {
     stopSmoothScroll();
     FlagScope deciding(manualSaving_);
-    MessageData data{this, owner ? owner : window_, text, title, type};
+    MessageData data{this, owner ? owner : window_, text, title, type, yes, no};
     auto result = DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_MESSAGE), data.owner, messageProc,
                                   reinterpret_cast<LPARAM>(&data));
     if (result == -1)
@@ -1264,6 +1277,10 @@ INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPAR
         SetWindowTextW(dialog, data->title);
         const auto body = windowsNewlines(data->text);
         SetDlgItemTextW(dialog, IDC_MESSAGE_TEXT, body.c_str());
+        SendDlgItemMessageW(dialog, IDC_MESSAGE_DETAILS, EM_SETLIMITTEXT, 0, 0);
+        SetDlgItemTextW(dialog, IDC_MESSAGE_DETAILS, body.c_str());
+        SetDlgItemTextW(dialog, IDYES, data->yes);
+        SetDlgItemTextW(dialog, IDNO, data->no);
         const auto buttons = data->type & MB_TYPEMASK;
         std::vector<int> shown = buttons == MB_YESNOCANCEL ? std::vector<int>{IDYES, IDNO, IDCANCEL}
                                  : buttons == MB_YESNO     ? std::vector<int>{IDYES, IDNO}
@@ -1271,26 +1288,6 @@ INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPAR
         for (const int id : {IDOK, IDYES, IDNO, IDCANCEL})
             ShowWindow(GetDlgItem(dialog, id),
                        std::find(shown.begin(), shown.end(), id) != shown.end() ? SW_SHOW : SW_HIDE);
-        LPCWSTR icon = nullptr;
-        switch (data->type & MB_ICONMASK) {
-        case MB_ICONERROR:
-            icon = IDI_ERROR;
-            break;
-        case MB_ICONQUESTION:
-            icon = IDI_QUESTION;
-            break;
-        case MB_ICONWARNING:
-            icon = IDI_WARNING;
-            break;
-        case MB_ICONINFORMATION:
-            icon = IDI_INFORMATION;
-            break;
-        }
-        if (icon)
-            SendDlgItemMessageW(dialog, IDC_MESSAGE_ICON, STM_SETICON,
-                                reinterpret_cast<WPARAM>(LoadIconW(nullptr, icon)), 0);
-        else
-            ShowWindow(GetDlgItem(dialog, IDC_MESSAGE_ICON), SW_HIDE);
         const auto scale = [&](int value) { return dialogPixels(dialog, value, app.dpi_); };
         RECT client{}, outer{}, parent{};
         GetClientRect(dialog, &client);
@@ -1301,9 +1298,9 @@ INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPAR
         MONITORINFO monitor{sizeof(monitor)};
         GetMonitorInfoW(MonitorFromWindow(data->owner, MONITOR_DEFAULTTONEAREST), &monitor);
         const int width =
-            std::min(scale(480), static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) - frameWidth);
-        const int margin = scale(16);
-        const int textLeft = margin + (icon ? scale(44) : 0);
+            std::min(scale(440), static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) - frameWidth);
+        const int margin = scale(24);
+        const int textLeft = margin;
         const int textWidth = std::max(scale(120), width - textLeft - margin);
         RECT measured{0, 0, std::max(1, textWidth - GetSystemMetrics(SM_CXVSCROLL) - scale(4)), 0};
         const auto dc = GetDC(dialog);
@@ -1316,10 +1313,10 @@ INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPAR
         }
         const int maxTextHeight =
             std::max(scale(48),
-                     static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top) - frameHeight - scale(96));
+                     static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top) - frameHeight - scale(128));
         const int textHeight =
-            std::clamp(static_cast<int>(measured.bottom) + scale(12), scale(48), maxTextHeight);
-        const int height = textHeight + scale(76);
+            std::clamp(static_cast<int>(measured.bottom) + scale(4), scale(24), maxTextHeight);
+        const int height = textHeight + scale(104);
         const int windowWidth = width + frameWidth;
         const int windowHeight = height + frameHeight;
         const int x = std::clamp(parent.left + (parent.right - parent.left - windowWidth) / 2,
@@ -1327,14 +1324,16 @@ INT_PTR CALLBACK App::messageProc(HWND dialog, UINT message, WPARAM wParam, LPAR
         const int y = std::clamp(parent.top + (parent.bottom - parent.top - windowHeight) / 2,
                                  monitor.rcWork.top, monitor.rcWork.bottom - windowHeight);
         SetWindowPos(dialog, nullptr, x, y, windowWidth, windowHeight, SWP_NOZORDER);
-        MoveWindow(GetDlgItem(dialog, IDC_MESSAGE_ICON), margin, margin, scale(32), scale(32), TRUE);
         MoveWindow(GetDlgItem(dialog, IDC_MESSAGE_TEXT), textLeft, margin, textWidth, textHeight, TRUE);
-        ShowScrollBar(GetDlgItem(dialog, IDC_MESSAGE_TEXT), SB_VERT,
-                      static_cast<int>(measured.bottom) + scale(12) > textHeight);
-        const int buttonWidth = scale(88), gap = scale(8);
+        MoveWindow(GetDlgItem(dialog, IDC_MESSAGE_DETAILS), textLeft, margin, textWidth, textHeight, TRUE);
+        const bool longMessage = static_cast<int>(measured.bottom) + scale(4) > textHeight;
+        ShowWindow(GetDlgItem(dialog, IDC_MESSAGE_TEXT), longMessage ? SW_HIDE : SW_SHOW);
+        ShowWindow(GetDlgItem(dialog, IDC_MESSAGE_DETAILS), longMessage ? SW_SHOW : SW_HIDE);
+        ShowScrollBar(GetDlgItem(dialog, IDC_MESSAGE_DETAILS), SB_VERT, longMessage);
+        const int buttonWidth = scale(96), gap = scale(8);
         int left = width - margin - static_cast<int>(shown.size()) * (buttonWidth + gap) + gap;
         for (const auto id : shown) {
-            MoveWindow(GetDlgItem(dialog, id), left, height - margin - scale(28), buttonWidth, scale(28),
+            MoveWindow(GetDlgItem(dialog, id), left, height - margin - scale(32), buttonWidth, scale(32),
                        TRUE);
             left += buttonWidth + gap;
         }
@@ -1377,7 +1376,7 @@ void App::themeDialog(HWND dialog) {
         SetWindowTheme(child, highContrast_ ? nullptr : L"DarkMode_Explorer", nullptr);
         wchar_t name[32]{};
         GetClassNameW(child, name, 32);
-        if (_wcsicmp(name, L"Edit") == 0 && GetDlgCtrlID(child) != IDC_MESSAGE_TEXT)
+        if (_wcsicmp(name, L"Edit") == 0 && GetDlgCtrlID(child) != IDC_MESSAGE_DETAILS)
             SetWindowSubclass(child, dialogEditProc, 1, reinterpret_cast<DWORD_PTR>(this));
         if (_wcsicmp(name, WC_LISTVIEWW) == 0) {
             ListView_SetBkColor(child, highContrast_ ? background_ : surface_);
@@ -1402,8 +1401,8 @@ INT_PTR App::dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
         wchar_t name[32]{};
         if (message != WM_CTLCOLORDLG)
             GetClassNameW(reinterpret_cast<HWND>(lParam), name, 32);
-        const bool input =
-            _wcsicmp(name, L"Edit") == 0 && GetDlgCtrlID(reinterpret_cast<HWND>(lParam)) != IDC_MESSAGE_TEXT;
+        const bool input = _wcsicmp(name, L"Edit") == 0 &&
+                           GetDlgCtrlID(reinterpret_cast<HWND>(lParam)) != IDC_MESSAGE_DETAILS;
         const bool disabled = message != WM_CTLCOLORDLG && !IsWindowEnabled(reinterpret_cast<HWND>(lParam));
         const auto dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, disabled ? (highContrast_ ? GetSysColor(COLOR_GRAYTEXT) : muted_) : foreground_);
@@ -1454,17 +1453,24 @@ INT_PTR App::dialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
                 }
                 text.left = box.right + scale(7);
             } else {
-                const auto fill = CreateSolidBrush(!enabled                       ? RGB(43, 43, 43)
+                const bool primary = enabled && style == BS_DEFPUSHBUTTON;
+                const auto fill = CreateSolidBrush(primary                        ? accent_
+                                                   : !enabled                     ? RGB(43, 43, 43)
                                                    : pressed                      ? RGB(70, 70, 70)
                                                    : (item.uItemState & CDIS_HOT) ? RGB(60, 60, 60)
                                                                                   : RGB(50, 50, 50));
-                FillRect(item.hdc, &item.rc, fill);
+                FillRect(item.hdc, &item.rc, panelBrush_);
+                const auto border = CreatePen(PS_SOLID, std::max(1, scale(1)),
+                                              focused || primary ? accent_ : RGB(80, 80, 80));
+                const auto oldBrush = SelectObject(item.hdc, fill);
+                const auto oldPen = SelectObject(item.hdc, border);
+                RoundRect(item.hdc, item.rc.left, item.rc.top, item.rc.right, item.rc.bottom, scale(8),
+                          scale(8));
+                SelectObject(item.hdc, oldPen);
+                SelectObject(item.hdc, oldBrush);
                 DeleteObject(fill);
-                const auto border = CreateSolidBrush(focused || style == BS_DEFPUSHBUTTON ? accent_
-                                                     : enabled                            ? RGB(128, 128, 128)
-                                                                                          : RGB(80, 80, 80));
-                FrameRect(item.hdc, &item.rc, border);
                 DeleteObject(border);
+                SetTextColor(item.hdc, primary ? surface_ : enabled ? foreground_ : muted_);
                 text.left += scale(4);
                 text.right -= scale(4);
             }
@@ -1696,31 +1702,6 @@ void App::openDefaultSettings() {
                     L"Default apps", MB_OK | MB_ICONINFORMATION);
 }
 
-void App::offerDefaultApps() {
-    if (Settings::load().defaultPromptShown) {
-        settings_.defaultPromptShown = true;
-        return;
-    }
-    settings_.defaultPromptShown = true;
-    persistSettings();
-    if (Settings::hasDefaultAssociation())
-        return;
-    int choice;
-    {
-        FlagScope deciding(manualSaving_);
-        choice =
-            showMessage(window_,
-                        L"Review recommended defaults for .txt, .text, .log, .md, and .markdown files?\n\n"
-                        L"Windows confirms each change. Configuration files are optional; CSV/TSV are best "
-                        L"kept with a spreadsheet. You can return later from File "
-                        L"> Default apps.\n\n"
-                        L"Open the default file guide now?",
-                        L"Make OpenNotepad your default?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
-    }
-    if (choice == IDYES)
-        defaultApps();
-}
-
 INT_PTR CALLBACK App::settingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
     auto app = reinterpret_cast<App *>(GetWindowLongPtrW(dialog, DWLP_USER));
     if (message == WM_INITDIALOG) {
@@ -1873,9 +1854,7 @@ void App::command(int id) {
         break;
     case RecoverDraft:
         if (!openDraft(true))
-            showMessage(window_,
-                        L"No saved note is available. Notes open in another window are not recovered.",
-                        L"Recovery", MB_OK | MB_ICONINFORMATION);
+            showNotice(L"No saved note");
         break;
     case Reading:
         setReading(!reading_);
@@ -1891,6 +1870,11 @@ void App::command(int id) {
         settingsDialog();
         break;
     case AutoSaveSetting:
+        if (!settingsError_ && !autoSaveError_ && GetTickCount64() < noticeUntil_) {
+            noticeUntil_ = 0;
+            updateStatus();
+            break;
+        }
         settings_.autoSave = !settings_.autoSave;
         autoSaveError_ = false;
         persistSettings();
@@ -1979,16 +1963,12 @@ void App::command(int id) {
         settings_.clearHistory();
         historyCleared_ = true;
         if (persistSettings())
-            showMessage(window_, L"Recent files and saved reading positions have been cleared.",
-                        L"OpenNotepad", MB_OK | MB_ICONINFORMATION);
+            showNotice(L"History cleared");
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.8\n\nA minimal, native Windows text reader and editor.\n"
-                    L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
-                    L"Independent project, not affiliated with Microsoft.\n\n"
-                    L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"
-                    L"Ctrl+mouse wheel  Text size",
+                    L"OpenNotepad 0.1.8\nNative text editor for Windows.\n\n"
+                    L"MIT license. No accounts or telemetry.",
                     L"About OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
     case DefaultApps:
@@ -2189,10 +2169,8 @@ bool App::saveDocument(bool saveAs) {
             _wcsicmp(std::filesystem::absolute(target).c_str(), document_.path.c_str()) == 0 &&
             document_.changedOnDisk()) {
             const int choice = showMessage(
-                window_,
-                L"This file changed outside OpenNotepad.\n\n"
-                L"Overwrite it with your text? Choose No to save a separate copy, or Cancel to return.",
-                L"File changed", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+                window_, L"This file changed in another app.\nOverwrite it or save a copy?", L"File changed",
+                MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3, L"&Overwrite", L"Save a &copy");
             if (choice == IDCANCEL)
                 return false;
             if (choice == IDNO) {
@@ -2236,10 +2214,8 @@ bool App::confirmDiscard(bool *discard) {
     int choice;
     {
         FlagScope deciding(manualSaving_);
-        choice = showMessage(window_,
-                             L"Save your changes before continuing?\n\n"
-                             L"Choose No to discard them, or Cancel to keep working.",
-                             L"Unsaved changes", MB_YESNOCANCEL | MB_ICONQUESTION);
+        choice = showMessage(window_, L"Save changes to this note?", L"Unsaved changes",
+                             MB_YESNOCANCEL | MB_ICONQUESTION, L"&Save", L"&Discard");
     }
     if (choice == IDYES)
         return save();
@@ -2615,6 +2591,9 @@ INT_PTR CALLBACK App::findProc(HWND dialog, UINT message, WPARAM wParam, LPARAM 
         return themed;
     if (message == WM_NCDESTROY)
         app->findDialog_ = nullptr;
+    if (message == WM_COMMAND && HIWORD(wParam) == EN_CHANGE &&
+        (LOWORD(wParam) == IDC_SEARCH || LOWORD(wParam) == IDC_REPLACEMENT))
+        SetDlgItemTextW(dialog, IDC_FIND_STATUS, L"");
     if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
         DestroyWindow(dialog);
         app->findDialog_ = nullptr;
@@ -2657,10 +2636,14 @@ bool App::findNext() {
         found = SendMessageW(editor_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
     }
     if (found < 0) {
-        showMessage(findDialog_ ? findDialog_ : window_, L"No matching text was found.", L"Find",
-                    MB_OK | MB_ICONINFORMATION);
+        if (findDialog_)
+            SetDlgItemTextW(findDialog_, IDC_FIND_STATUS, L"No matches");
+        else
+            showNotice(L"No matches");
         return false;
     }
+    if (findDialog_)
+        SetDlgItemTextW(findDialog_, IDC_FIND_STATUS, L"");
     SendMessageW(editor_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
     SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
     return true;
@@ -2699,7 +2682,10 @@ void App::replaceAll() {
     InvalidateRect(editor_, nullptr, TRUE);
     const auto message =
         std::to_wstring(count) + (count == 1 ? L" replacement made." : L" replacements made.");
-    showMessage(findDialog_, message.c_str(), L"Replace all", MB_OK | MB_ICONINFORMATION);
+    if (findDialog_)
+        SetDlgItemTextW(findDialog_, IDC_FIND_STATUS, message.c_str());
+    else
+        showNotice(message);
 }
 
 } // namespace onp
