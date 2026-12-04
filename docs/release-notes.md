@@ -1,4 +1,4 @@
-## OpenNotepad 0.1.7
+## OpenNotepad 0.1.8
 
 - Corrected Ctrl+wheel zoom: zero movement does nothing, precision deltas accumulate, and multiple notches retain their full distance. Releasing Ctrl or leaving the editor clears a partial gesture.
 - Long lines now expose a working horizontal scrollbar when word wrap is off; wrapping explicitly hides it again on both current and older RichEdit versions without changing the document.

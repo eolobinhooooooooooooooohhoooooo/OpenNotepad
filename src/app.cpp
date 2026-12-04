@@ -759,6 +759,8 @@ void App::layout() {
     SendMessageW(editor_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     SendMessageW(editor_, EM_SETMODIFY, dirty, 0);
     SendMessageW(editor_, WM_SETREDRAW, TRUE, 0);
+    if (settings_.wrap)
+        ShowScrollBar(editor_, SB_HORZ, FALSE);
     InvalidateRect(editor_, nullptr, TRUE);
     layoutStatus();
 }
@@ -1982,7 +1984,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.7\n\nA minimal, native Windows text reader and editor.\n"
+                    L"OpenNotepad 0.1.8\n\nA minimal, native Windows text reader and editor.\n"
                     L"Local files. No accounts, ads, telemetry, or AI.\n\nReleased under the MIT license.\n"
                     L"Independent project, not affiliated with Microsoft.\n\n"
                     L"Ctrl+R  Reading mode\nCtrl+Shift+T  Always on top\nCtrl+F  Find and replace\n"
