@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 327 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, 88 edge-case, and 11 release-asset checks passed; MSVC static analysis clean |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1258 automated checks passed |
+| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 328 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, 101 edge-case, and 11 release-asset checks passed; MSVC static analysis clean |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1272 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Native binary cross-built in CI; hardware runtime testing pending |
 
@@ -43,6 +43,7 @@ Windows merge preference changes under a shared write lock: an older window does
 - Unchanged mixed-line-ending files round-trip byte-for-byte. Saving edited mixed-ending text asks before normalizing to the selected line ending.
 - The file limit is a safety cap, not a guarantee of smooth editing near 64 MB. Large-file loading is synchronous in this first release; use a dedicated large-file viewer if responsiveness is important.
 - One document per window. Separate windows keep independent recovery drafts.
+- Files open in editable mode without changing their contents merely by opening. Ctrl+R explicitly toggles read-only mode; Escape exits it. Mouse toolbar actions return typing focus to the editor unless an action opened a dialog. Keyboard toolbar navigation remains native. Application shortcuts also work from the modeless Find window; field editing shortcuts are left to the native input control.
 - Turning word wrap off exposes a horizontal scrollbar for long lines; turning it on hides the bar. Ctrl+wheel zoom respects zero, partial, and multiple wheel notches without changing the document text.
 - Recent files and reading positions are local and clearable.
 - Autosave waits for a short typing pause and is on by default. It saves named files in place and keeps unsaved notes as local drafts.

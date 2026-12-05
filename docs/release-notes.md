@@ -1,3 +1,10 @@
+## OpenNotepad 0.1.11
+
+- Files now open ready for typing instead of silently entering read-only mode. Read mode remains available explicitly with Ctrl+R; Escape exits it. Opening alone still leaves the file unmodified.
+- Toolbar button clicks return typing focus to the editor without overriding keyboard navigation or focus in dialogs.
+- Application shortcuts, including F3 and Ctrl+S, are handled before the modeless Find window consumes them. Copy, paste, and undo in search fields retain native behavior.
+- Added keyboard-readiness regression tests; existing read-mode protection tests now explicitly enable that optional mode.
+
 ## OpenNotepad 0.1.10
 
 - A successfully committed document is no longer reported as a failed save when Windows temporarily prevents deletion of its recovery copy. Manual save and autosave share completion handling, update the clean title/modified state, and retain the recovery copy with nonblocking status feedback.

@@ -193,7 +193,6 @@ void failurePaths(const std::wstring &executable) {
     auto window = mainWindow(test.process.dwProcessId);
     auto editor = GetDlgItem(window, 100);
     check(waitFor([&] { return text(editor) == L"Original"; }), "Failure-path sample did not open.");
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     source.save(path, L"External");
     SendMessageW(editor, EM_SETSEL, 0, -1);
     SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Pending draft"));
@@ -210,10 +209,9 @@ void failurePaths(const std::wstring &executable) {
         PostMessageW(window, WM_COMMAND, onp::RecentFirst, 0);
         acknowledge(test.process.dwProcessId, L"OpenNotepad");
         check(text(editor) == L"External", "The document was not loaded before the cleanup failure.");
-        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
-              "A draft cleanup failure left a newly opened file outside reading mode.");
+        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0,
+              "A draft cleanup failure left a newly opened file outside editing mode.");
     }
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     SendMessageW(editor, EM_SETSEL, 0, -1);
     SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"After cleanup failure"));
     check(waitFor([&] { return diskTextEquals(path, L"After cleanup failure"); }),
@@ -370,10 +368,9 @@ void cancellationPaths(const std::wstring &executable) {
     window = mainWindow(test.process.dwProcessId);
     editor = GetDlgItem(window, 100);
     check(waitFor([&] {
-              return text(editor) == L"Original" && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0;
+              return text(editor) == L"Original" && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0;
           }),
           "The failed-open sample did not finish opening.");
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     std::filesystem::remove(path);
     SendMessageW(editor, EM_SETSEL, 0, -1);
     SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(pending.c_str()));
@@ -596,7 +593,7 @@ void smoothScrolling(const std::wstring &executable) {
     const auto window = mainWindow(test.process.dwProcessId);
     const auto editor = GetDlgItem(window, 100);
     check(waitFor([&] {
-              return text(editor) == original && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0;
+              return text(editor) == original && (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0;
           }),
           "The smooth-scroll fixture did not finish opening.");
     RemoteScrollPoint scroll(test.process.hProcess);
@@ -762,7 +759,6 @@ void textFidelity(const std::wstring &executable) {
         const auto editor = GetDlgItem(window, 100);
         check(waitFor([&] { return text(editor) == L"Current note"; }),
               "The existing note did not open for the Unicode rejection fixture.");
-        SendMessageW(window, WM_COMMAND, onp::Reading, 0);
         SendMessageW(editor, EM_SETSEL, 0, -1);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Keep my unsaved text"));
         PostMessageW(window, WM_COMMAND, onp::RecentFirst + 1, 0);
@@ -802,7 +798,6 @@ void editingRegressions(const std::wstring &executable) {
     const auto window = mainWindow(test.process.dwProcessId);
     const auto editor = GetDlgItem(window, 100);
     check(waitFor([&] { return text(editor) == L"Before"; }), "The editing regression file did not open.");
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     for (const int action : {onp::ZoomIn, onp::Wrap, onp::SpacingAiry, onp::FontGeorgia}) {
         SendMessageW(editor, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Before"));
         SendMessageW(editor, EM_EMPTYUNDOBUFFER, 0, 0);
@@ -828,7 +823,6 @@ void saveCleanupRegression(const std::wstring &executable) {
     const auto editor = GetDlgItem(window, 100);
     check(waitFor([&] { return text(editor) == L"Original"; }), "The save cleanup fixture did not open.");
     source.save(path, L"External change");
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     SendMessageW(editor, EM_SETSEL, 0, -1);
     SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Saved text"));
     const auto drafts = test.data / L"drafts";
@@ -863,7 +857,63 @@ void saveCleanupRegression(const std::wstring &executable) {
           "Retrying save did not remove the retained recovery copy after its lock was released.");
 }
 
+void keyboardReadiness(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Keyboard readiness.txt";
+    onp::Document{}.save(path, L"Keyboard one Keyboard two");
+    onp::Settings settings;
+    settings.autoSave = false;
+    settings.defaultPromptShown = true;
+    check(settings.save(), "The keyboard fixture could not save its preferences.");
+    test.start(executable, path, true);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Keyboard one Keyboard two"; }),
+          "The keyboard fixture did not open.");
+    SendMessageW(window, WM_COMMAND, onp::Find, 0);
+    const auto find = dialogFor(test.process.dwProcessId, L"Find and replace");
+    check(find != nullptr, "The keyboard fixture could not open Find.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Keyboard"));
+    SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
+    PostMessageW(GetDlgItem(find, IDC_SEARCH), WM_KEYDOWN, VK_F3, 0);
+    check(waitFor([&] {
+              DWORD begin = 0, end = 0;
+              SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&begin),
+                           reinterpret_cast<LPARAM>(&end));
+              return begin == 13 && end == 21;
+          }),
+          "Find swallowed the F3 application shortcut.");
+    SendMessageW(find, WM_COMMAND, IDCANCEL, 0);
+    check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0,
+          "Opening a file unexpectedly blocked typing in reading mode.");
+    SendMessageW(editor, EM_SETSEL, 0, -1);
+    SendMessageW(editor, WM_CHAR, L'K', 0);
+    check(text(editor) == L"K", "Typing immediately after opening a file failed.");
+    const auto save = GetDlgItem(window, onp::Save);
+    SendMessageW(save, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(18, 18));
+    SendMessageW(save, WM_LBUTTONUP, 0, MAKELPARAM(18, 18));
+    check(waitFor([&] {
+              GUITHREADINFO info{sizeof(info)};
+              return GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &info) &&
+                     info.hwndFocus == editor;
+          }),
+          "Clicking a toolbar action stranded typing focus on its button.");
+    GUITHREADINFO focus{sizeof(focus)};
+    check(GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &focus) != FALSE,
+          "The keyboard fixture could not inspect typing focus.");
+    PostMessageW(focus.hwndFocus, WM_CHAR, L'!', 0);
+    check(waitFor([&] { return text(editor) == L"K!"; }),
+          "Typing after clicking Save did not reach the document.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
+          "The optional read-only toggle did not protect typing.");
+    PostMessageW(editor, WM_KEYDOWN, VK_ESCAPE, 0);
+    check(waitFor([&] { return (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0; }),
+          "Escape did not release the explicit read-only mode.");
+}
+
 void edgeCases(const std::wstring &executable) {
+    keyboardReadiness(executable);
     textFidelity(executable);
     editingRegressions(executable);
     saveCleanupRegression(executable);
@@ -878,7 +928,6 @@ void edgeCases(const std::wstring &executable) {
     check(waitFor([&] { return text(editor) == literal; }),
           "Opening plain text interpreted an RTF-looking prefix instead of preserving literal characters.");
     SendMessageW(window, WM_COMMAND, onp::AutoSaveSetting, 0);
-    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     const auto fontSize = [&] {
         CHARFORMAT2W format{};
         format.cbSize = sizeof(format);
@@ -1036,6 +1085,7 @@ void dialogs(const std::wstring &executable) {
     const auto editor = GetDlgItem(window, 100);
     check(waitFor([&] { return text(editor) == L"Alpha alpha Alpha\nBeta"; }),
           "The dialog regression document did not finish opening.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
     SendMessageW(window, WM_COMMAND, onp::Find, 0);
     HWND find = nullptr;
     check(waitFor([&] {
@@ -1218,9 +1268,12 @@ int wmain(int argc, wchar_t **argv) {
         check(text(editor) == original, "Opening changed the document text.");
         check(text(search.window) == file.filename().wstring() + L" - OpenNotepad",
               "The window caption contains broken separator characters.");
-        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
-              "Files should open in reading mode.");
+        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0,
+              "Files should open ready for editing.");
         check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0, "Opening a file must not mark it modified.");
+        SendMessageW(search.window, WM_COMMAND, onp::Reading, 0);
+        check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0,
+              "Explicit reading mode did not protect text.");
         SendMessageW(editor, WM_CHAR, L'X', 0);
         check(text(editor) == original, "Reading mode allowed typing.");
 
@@ -1399,11 +1452,10 @@ int wmain(int argc, wchar_t **argv) {
         editor = GetDlgItem(window, 100);
         check(waitFor([&] {
                   return text(editor) == L"First\nSecond\n" &&
-                         (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) != 0 &&
+                         (GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0 &&
                          text(window) == mixedFile.filename().wstring() + L" - OpenNotepad";
               }),
               "Mixed-ending sample did not open.");
-        SendMessageW(window, WM_COMMAND, onp::Reading, 0);
         SendMessageW(editor, EM_SETSEL, 0, -1);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Recovered named 😀\r\n"));
         check(text(editor) == L"Recovered named 😀\n", "The named-recovery edit was not applied.");
@@ -1441,7 +1493,6 @@ int wmain(int argc, wchar_t **argv) {
         window = mainWindow(test.process.dwProcessId);
         editor = GetDlgItem(window, 100);
         check(waitFor([&] { return text(editor) == L"Before prompt"; }), "Prompt sample did not open.");
-        SendMessageW(window, WM_COMMAND, onp::Reading, 0);
         SendMessageW(editor, EM_SETSEL, 0, -1);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"After prompt"));
         PostMessageW(window, WM_COMMAND, onp::New, 0);

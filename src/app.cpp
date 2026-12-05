@@ -338,8 +338,14 @@ int App::run(int show, const std::filesystem::path &initialFile) {
             continue;
         if (settingsWindow_ && IsDialogMessageW(settingsWindow_, &message))
             continue;
-        if (findDialog_ && IsDialogMessageW(findDialog_, &message))
-            continue;
+        if (findDialog_ && (message.hwnd == findDialog_ || IsChild(findDialog_, message.hwnd))) {
+            // App shortcuts must work from the modeless search fields as well.
+            // Native field shortcuts (copy, paste, undo) are not app accelerators.
+            if (TranslateAcceleratorW(window_, accelerators_, &message))
+                continue;
+            if (IsDialogMessageW(findDialog_, &message))
+                continue;
+        }
         if (TranslateAcceleratorW(window_, accelerators_, &message))
             continue;
         if (IsDialogMessageW(window_, &message))
@@ -1984,7 +1990,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.10\nNative text editor for Windows.\n\n"
+                    L"OpenNotepad 0.1.11\nNative text editor for Windows.\n\n"
                     L"MIT license. No accounts or telemetry.",
                     L"About OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
@@ -2101,7 +2107,7 @@ void App::open(const std::filesystem::path &path) {
         SendMessageW(editor_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
         settings_.remember(document_.path, position);
-        setReading(true);
+        setReading(false);
         updateTitle();
         InvalidateRect(window_, nullptr, TRUE);
         // Cleanup failure must not interrupt the new document's editor/mode initialization.
@@ -2536,7 +2542,12 @@ LRESULT CALLBACK App::buttonProc(HWND window, UINT message, WPARAM wParam, LPARA
     } else if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(window, buttonProc, 1);
     }
-    return DefSubclassProc(window, message, wParam, lParam);
+    const auto result = DefSubclassProc(window, message, wParam, lParam);
+    // Only mouse activation returns typing to the editor. Keyboard users retain
+    // toolbar navigation, and actions that opened a dialog keep its focus.
+    if (message == WM_LBUTTONUP && GetFocus() == window)
+        SetFocus(app.editor_);
+    return result;
 }
 
 LRESULT CALLBACK App::comboProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR,

@@ -26,7 +26,7 @@ Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
 
 ## Features
 
-- Read-only reading mode, always-on-top, find/replace, and drag-and-drop.
+- Files open ready to type; optional read-only mode, always-on-top, find/replace, and drag-and-drop.
 - Autosave with local draft recovery after a crash, plus protection against external edits.
 - Full-width text with adjustable font, text size, and line spacing.
 - All Windows-installed font families, automatic font-list refresh, and a Windows font-installation shortcut.
@@ -39,6 +39,19 @@ Get-FileHash .\OpenNotepad-Setup.exe -Algorithm SHA256
 Opens `.txt`, `.md`, `.log`, `.csv`, and other plain-text files. Markdown is shown as text; PDF, Word, and other binary document formats are not supported.
 
 Imports are checked for exact text preservation. If Windows' editor would rewrite a character, OpenNotepad refuses the import and keeps your current note and original file unchanged.
+
+### Keyboard shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| New / Open / Save | Ctrl+N / Ctrl+O / Ctrl+S |
+| Save as | Ctrl+Shift+S |
+| Find and replace / Next match | Ctrl+F or Ctrl+H / F3 |
+| Select all / Copy / Cut / Paste | Ctrl+A / Ctrl+C / Ctrl+X / Ctrl+V |
+| Undo / Redo | Ctrl+Z / Ctrl+Y |
+| Toggle read-only mode / Leave read-only mode | Ctrl+R / Escape |
+| Zoom in / Zoom out / Reset zoom | Ctrl+Plus / Ctrl+Minus / Ctrl+0 |
+| Always on top / File menu | Ctrl+Shift+T / F10 |
 
 ## Build
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(OpenNotepad VERSION 0.1.10 LANGUAGES CXX RC)
+project(OpenNotepad VERSION 0.1.11 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "OpenNotepad requires Windows and MSVC.")
