@@ -1984,7 +1984,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.9\nNative text editor for Windows.\n\n"
+                    L"OpenNotepad 0.1.10\nNative text editor for Windows.\n\n"
                     L"MIT license. No accounts or telemetry.",
                     L"About OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
@@ -2223,18 +2223,30 @@ bool App::saveDocument(bool saveAs) {
                 return false;
         }
         document_.save(target, text, overwriteExternal);
-        SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
-        formatDirty_ = false;
-        autoSaveError_ = false;
-        saveState_ = L"Saved";
-        draft_.clear();
-        rememberPosition();
-        updateTitle();
+        finishSave();
         return true;
     } catch (const std::exception &error) {
         showError(error);
         return false;
     }
+}
+
+void App::finishSave() {
+    SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
+    formatDirty_ = false;
+    autoSaveError_ = false;
+    saveState_ = L"Saved";
+    noticeUntil_ = 0;
+    try {
+        draft_.clear();
+    } catch (const std::exception &) {
+        // The document is already committed. Failure to remove its recovery copy is
+        // not a failed save and must not leave a dirty title or block closing.
+        saveState_ = L"Saved; recovery copy kept";
+        showNotice(saveState_);
+    }
+    rememberPosition();
+    updateTitle();
 }
 
 bool App::confirmDiscard(bool *discard) {
@@ -2284,13 +2296,8 @@ bool App::autoSave() {
             return true;
         }
         document_.save(document_.path, text);
-        draft_.clear();
-        SendMessageW(editor_, EM_SETMODIFY, FALSE, 0);
-        formatDirty_ = false;
-        autoSaveError_ = false;
-        saveState_ = L"Saved";
+        finishSave();
         autoSaving_ = false;
-        updateTitle();
         return true;
     } catch (...) {
         autoSaving_ = false;

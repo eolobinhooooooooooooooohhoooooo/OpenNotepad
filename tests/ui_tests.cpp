@@ -791,8 +791,82 @@ void textFidelity(const std::wstring &executable) {
     }
 }
 
+void editingRegressions(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Editing regression.txt";
+    onp::Document{}.save(path, L"Before");
+    onp::Settings preferences;
+    preferences.autoSave = false;
+    check(preferences.save(), "The editing regression fixture could not save its preferences.");
+    test.start(executable, path);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Before"; }), "The editing regression file did not open.");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    for (const int action : {onp::ZoomIn, onp::Wrap, onp::SpacingAiry, onp::FontGeorgia}) {
+        SendMessageW(editor, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Before"));
+        SendMessageW(editor, EM_EMPTYUNDOBUFFER, 0, 0);
+        SendMessageW(editor, EM_SETSEL, 0, -1);
+        SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"After"));
+        SendMessageW(window, WM_COMMAND, action, 0);
+        SendMessageW(editor, EM_UNDO, 0, 0);
+        check(text(editor) == L"Before",
+              "A presentation change inserted an undo step instead of preserving text undo.");
+        SendMessageW(editor, EM_REDO, 0, 0);
+        check(text(editor) == L"After", "A presentation change destroyed the text redo history.");
+    }
+    check(onp::Document::open(path).text == L"Before", "Presentation changes wrote to the original file.");
+}
+
+void saveCleanupRegression(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Save cleanup.txt";
+    onp::Document source;
+    source.save(path, L"Original");
+    test.start(executable, path);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Original"; }), "The save cleanup fixture did not open.");
+    source.save(path, L"External change");
+    SendMessageW(window, WM_COMMAND, onp::Reading, 0);
+    SendMessageW(editor, EM_SETSEL, 0, -1);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"Saved text"));
+    const auto drafts = test.data / L"drafts";
+    check(waitFor([&] { return draftCount(drafts) == 1; }), "The save cleanup fixture did not keep a draft.");
+    std::filesystem::path draft;
+    for (const auto &entry : std::filesystem::directory_iterator(drafts))
+        if (entry.path().extension() == L".onp")
+            draft = entry.path();
+    {
+        LockedFile lock(draft);
+        PostMessageW(window, WM_COMMAND, onp::Save, 0);
+        HWND conflict = nullptr;
+        check(waitFor([&] {
+                  conflict = dialogFor(test.process.dwProcessId, L"File changed");
+                  return conflict != nullptr;
+              }),
+              "The save cleanup fixture did not confirm an external conflict.");
+        SendMessageW(conflict, WM_COMMAND, IDYES, 0);
+        check(waitFor([&] {
+                  return diskTextEquals(path, L"Saved text") &&
+                         text(GetDlgItem(window, onp::AutoSaveSetting)) == L"Saved; recovery copy kept";
+              }),
+              "A completed document save was reported as failed when recovery cleanup was blocked.");
+        check(SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0 &&
+                  text(window) == L"Save cleanup.txt - OpenNotepad" &&
+                  dialogFor(test.process.dwProcessId, L"OpenNotepad") == nullptr,
+              "Recovery cleanup failure left a misleading dirty title or blocking save error.");
+    }
+    SendMessageW(window, WM_COMMAND, onp::Save, 0);
+    check(draftCount(drafts) == 0 && diskTextEquals(path, L"Saved text") &&
+              text(GetDlgItem(window, onp::AutoSaveSetting)) != L"Saved; recovery copy kept",
+          "Retrying save did not remove the retained recovery copy after its lock was released.");
+}
+
 void edgeCases(const std::wstring &executable) {
     textFidelity(executable);
+    editingRegressions(executable);
+    saveCleanupRegression(executable);
     TestProcess test;
     const auto path = test.folder / L"Literal text.txt";
     const std::wstring literal = L"{\\rtf1\\ansi This must remain literal text, not formatted RTF.}";

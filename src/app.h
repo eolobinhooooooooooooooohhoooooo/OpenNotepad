@@ -64,6 +64,7 @@ class App {
     void chooseOpen();
     bool save(bool saveAs = false);
     bool saveDocument(bool saveAs);
+    void finishSave();
     bool autoSave();
     bool confirmDiscard(bool *discard = nullptr);
     void newDocument();

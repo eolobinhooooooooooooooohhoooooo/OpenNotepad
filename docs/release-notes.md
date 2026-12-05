@@ -1,3 +1,9 @@
+## OpenNotepad 0.1.10
+
+- A successfully committed document is no longer reported as a failed save when Windows temporarily prevents deletion of its recovery copy. Manual save and autosave share completion handling, update the clean title/modified state, and retain the recovery copy with nonblocking status feedback.
+- A later successful save removes the retained copy and clears stale cleanup feedback.
+- Added regression coverage for locked recovery cleanup and undo/redo across font, spacing, zoom, and word-wrap changes.
+
 ## OpenNotepad 0.1.9
 
 - Validate plain-text imports in an isolated RichEdit control before replacing the current note. Files or drafts containing characters RichEdit rewrites (including Unicode paragraph/line separators and object/math markers) are refused rather than imported lossily; original files, notes, undo history, and recovery data remain intact.
