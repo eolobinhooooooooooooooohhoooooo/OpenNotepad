@@ -6,8 +6,8 @@ OpenNotepad uses C++17, Win32, and the Windows RichEdit control. The MSVC runtim
 
 | System | Intended architecture | Validation |
 | --- | --- | --- |
-| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 328 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, 101 edge-case, and 11 release-asset checks passed; MSVC static analysis clean |
-| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1272 automated checks passed |
+| Windows 11, build 26300 | x64 | 250 document/preferences/animation, 459 recovery, 328 UI/dialog/default-guide, 87 failure-path, 36 smooth-scroll, 126 edge-case, and 11 release-asset checks passed; MSVC static analysis clean |
+| Windows 11, build 26300 | x86 under WOW64 | Build and the same 1297 automated checks passed |
 | Windows 10, build 10240 and later | x86 / x64 | API baseline targeted; OS runtime testing pending |
 | Windows 10 / 11 on ARM | ARM64 | Native binary cross-built in CI; hardware runtime testing pending |
 
@@ -28,6 +28,8 @@ Toolbar actions use a consistent vector set on a 24-pixel canvas, with approxima
 The font picker enumerates Windows-installed families, including fonts installed for the current user. It refreshes on WM_FONTCHANGE and when Settings becomes active, while preserving the selection. Install downloaded TTF/OTF fonts in Windows first; the Install fonts button opens the official Windows font settings. The application does not copy fonts into its installation or document folders.
 
 Application-owned confirmations, errors, and About use a dark/high-contrast palette with concise text and rounded action buttons. Short messages use static text without input borders, scrollbars, tab stops, or stock question icons; only oversized messages use a selectable scrolling text control. Save/Discard/Cancel and Overwrite/Save a copy/Cancel labels make the consequences explicit; safe default actions remain unchanged. Search and replace results stay inside the Find window. Clearing history or finding no recoverable draft uses brief status feedback, not a modal message. Native Windows file pickers and Settings pages follow Windows styling; startup errors or failure to create the app's dialog may use a last-resort system message box.
+
+While a modal confirmation or native Open/Save As picker is active, other modeless application dialogs are temporarily disabled so replacement/settings actions cannot change the pending operation. Their prior enabled states are restored on completion or cancellation; nested modal operations do not re-enable already disabled windows. F3 reads the current Find input and case option, including changes made since the last button click.
 
 Smooth scrolling is optional in Settings and defaults on. Whole-notch vertical wheel input uses a bounded 120 ms cubic ease-out, system wheel-line/page settings, and RichEdit's own clamping and layout. A single 16 ms animation timer exists only while moving; no animation timer runs at rest. Fractional/precision input is passed through without an additional animation. Ctrl+wheel still zooms. Typing, caret navigation, direct scrollbar input, focus loss, resizing, and document changes cancel pending animation. Disabling Windows client-area animations prevents the app's wheel animation. No scroll snapshots, animation logs, or extra runtime dependencies are created.
 

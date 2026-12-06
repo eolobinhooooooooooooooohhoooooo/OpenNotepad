@@ -32,6 +32,28 @@ constexpr wchar_t fileFilter[] = L"Text "
                                  L"conf;*.json;*.xml;*.yaml;*.yml\0"
                                  L"All files\0*.*\0";
 
+class DisabledDialogs {
+  public:
+    explicit DisabledDialogs(std::array<HWND, 3> windows, HWND owner = nullptr) : windows_(windows) {
+        for (auto &window : windows_) {
+            if (window && window != owner && IsWindowEnabled(window))
+                EnableWindow(window, FALSE);
+            else
+                window = nullptr;
+        }
+    }
+    ~DisabledDialogs() {
+        for (const auto window : windows_)
+            if (window && IsWindow(window))
+                EnableWindow(window, TRUE);
+    }
+    DisabledDialogs(const DisabledDialogs &) = delete;
+    DisabledDialogs &operator=(const DisabledDialogs &) = delete;
+
+  private:
+    std::array<HWND, 3> windows_;
+};
+
 std::wstring controlText(HWND window) {
     const int length = GetWindowTextLengthW(window);
     std::wstring text(static_cast<size_t>(length) + 1, L'\0');
@@ -1282,6 +1304,9 @@ int App::showMessage(HWND owner, const wchar_t *text, const wchar_t *title, UINT
     stopSmoothScroll();
     FlagScope deciding(manualSaving_);
     MessageData data{this, owner ? owner : window_, text, title, type, yes, no};
+    // Win32 disables the modal owner, not its other modeless dialogs. Those must
+    // not replace text or alter settings while a save/discard decision is pending.
+    DisabledDialogs disabled({findDialog_, settingsWindow_, defaultsWindow_}, data.owner);
     auto result = DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_MESSAGE), data.owner, messageProc,
                                   reinterpret_cast<LPARAM>(&data));
     if (result == -1)
@@ -1990,7 +2015,7 @@ void App::command(int id) {
         break;
     case About:
         showMessage(window_,
-                    L"OpenNotepad 0.1.11\nNative text editor for Windows.\n\n"
+                    L"OpenNotepad 0.1.12\nNative text editor for Windows.\n\n"
                     L"MIT license. No accounts or telemetry.",
                     L"About OpenNotepad", MB_OK | MB_ICONINFORMATION);
         break;
@@ -2163,6 +2188,7 @@ void App::chooseOpen() {
     if (!confirmDiscard())
         return;
     FlagScope choosing(manualSaving_);
+    DisabledDialogs disabled({findDialog_, settingsWindow_, defaultsWindow_});
     std::vector<wchar_t> path(32768);
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
@@ -2198,6 +2224,7 @@ bool App::saveDocument(bool saveAs) {
             dialog.nMaxFile = static_cast<DWORD>(path.size());
             dialog.lpstrDefExt = L"txt";
             dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+            DisabledDialogs disabled({findDialog_, settingsWindow_, defaultsWindow_});
             if (!GetSaveFileNameW(&dialog))
                 return false;
             target = path.data();
@@ -2669,6 +2696,10 @@ INT_PTR CALLBACK App::findProc(HWND dialog, UINT message, WPARAM wParam, LPARAM 
 }
 
 bool App::findNext() {
+    if (findDialog_) {
+        search_ = controlText(GetDlgItem(findDialog_, IDC_SEARCH));
+        matchCase_ = IsDlgButtonChecked(findDialog_, IDC_MATCH_CASE) == BST_CHECKED;
+    }
     if (search_.empty()) {
         showFind();
         return false;

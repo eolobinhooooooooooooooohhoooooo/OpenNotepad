@@ -874,6 +874,15 @@ void keyboardReadiness(const std::wstring &executable) {
     const auto find = dialogFor(test.process.dwProcessId, L"Find and replace");
     check(find != nullptr, "The keyboard fixture could not open Find.");
     SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Keyboard"));
+    PostMessageW(GetDlgItem(find, IDC_SEARCH), WM_KEYDOWN, VK_F3, 0);
+    check(waitFor([&] {
+              DWORD begin = 0, end = 0;
+              SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&begin),
+                           reinterpret_cast<LPARAM>(&end));
+              return begin == 0 && end == 8;
+          }),
+          "F3 ignored a newly typed search until Find next was clicked.");
+    SendMessageW(editor, EM_SETSEL, 0, 0);
     SendDlgItemMessageW(find, IDC_FIND_NEXT, BM_CLICK, 0, 0);
     PostMessageW(GetDlgItem(find, IDC_SEARCH), WM_KEYDOWN, VK_F3, 0);
     check(waitFor([&] {
@@ -883,6 +892,20 @@ void keyboardReadiness(const std::wstring &executable) {
               return begin == 13 && end == 21;
           }),
           "Find swallowed the F3 application shortcut.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"two"));
+    PostMessageW(GetDlgItem(find, IDC_SEARCH), WM_KEYDOWN, VK_F3, 0);
+    check(waitFor([&] {
+              DWORD begin = 0, end = 0;
+              SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&begin),
+                           reinterpret_cast<LPARAM>(&end));
+              return begin == 22 && end == 25;
+          }),
+          "F3 kept searching an old query after the search field changed.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"keyboard"));
+    SendDlgItemMessageW(find, IDC_MATCH_CASE, BM_CLICK, 0, 0);
+    PostMessageW(GetDlgItem(find, IDC_SEARCH), WM_KEYDOWN, VK_F3, 0);
+    check(waitFor([&] { return text(GetDlgItem(find, IDC_FIND_STATUS)) == L"No matches"; }),
+          "F3 ignored the current Match case option.");
     SendMessageW(find, WM_COMMAND, IDCANCEL, 0);
     check((GetWindowLongPtrW(editor, GWL_STYLE) & ES_READONLY) == 0,
           "Opening a file unexpectedly blocked typing in reading mode.");
@@ -912,8 +935,105 @@ void keyboardReadiness(const std::wstring &executable) {
           "Escape did not release the explicit read-only mode.");
 }
 
+void modalEditingSafety(const std::wstring &executable) {
+    TestProcess test;
+    const auto path = test.folder / L"Modal editing.txt";
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << "Alpha\r\nBeta\n";
+    }
+    onp::Settings settings;
+    settings.autoSave = false;
+    check(settings.save(), "The modal editing fixture could not save its preferences.");
+    test.start(executable, path, true);
+    const auto window = mainWindow(test.process.dwProcessId);
+    const auto editor = GetDlgItem(window, 100);
+    check(waitFor([&] { return text(editor) == L"Alpha\nBeta\n"; }),
+          "The modal editing fixture did not open.");
+    SendMessageW(window, WM_COMMAND, onp::Find, 0);
+    const auto find = dialogFor(test.process.dwProcessId, L"Find and replace");
+    check(find != nullptr, "The modal editing fixture could not open Find.");
+    SendMessageW(window, WM_COMMAND, onp::Preferences, 0);
+    const auto preferences = dialogFor(test.process.dwProcessId, L"Settings");
+    check(preferences != nullptr, "The modal editing fixture could not open Settings.");
+    SendDlgItemMessageW(find, IDC_SEARCH, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Alpha"));
+    SendDlgItemMessageW(find, IDC_REPLACEMENT, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Changed"));
+    SendDlgItemMessageW(find, IDC_REPLACE_ALL, BM_CLICK, 0, 0);
+    check(text(editor) == L"Changed\nBeta\n", "The modal editing fixture did not apply its edit.");
+    PostMessageW(window, WM_COMMAND, onp::Save, 0);
+    HWND prompt = nullptr;
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Line endings");
+              return prompt != nullptr;
+          }),
+          "The modal editing fixture did not ask before normalizing line endings.");
+    check(!IsWindowEnabled(find) && !IsWindowEnabled(preferences),
+          "A save confirmation left modeless dialogs enabled to change its captured document.");
+    SendMessageW(prompt, WM_COMMAND, IDNO, 0);
+    check(waitFor([&] { return IsWindowEnabled(find) && IsWindowEnabled(preferences); }),
+          "Cancelling a save confirmation did not restore modeless dialogs.");
+    check(text(editor) == L"Changed\nBeta\n" && SendMessageW(editor, EM_GETMODIFY, 0, 0) != 0 &&
+              onp::Document::open(path).mixedEndings && diskTextEquals(path, L"Alpha\nBeta\n"),
+          "Cancelling the save confirmation changed the file or lost the pending edit.");
+    EnableWindow(preferences, FALSE);
+    PostMessageW(window, WM_COMMAND, onp::Save, 0);
+    check(waitFor([&] {
+              prompt = dialogFor(test.process.dwProcessId, L"Line endings");
+              return prompt != nullptr;
+          }),
+          "Retrying the save did not show its confirmation.");
+    check(!IsWindowEnabled(find) && !IsWindowEnabled(preferences),
+          "Retrying a save did not keep modeless dialogs disabled.");
+    SendMessageW(prompt, WM_COMMAND, IDYES, 0);
+    check(waitFor([&] {
+              return IsWindowEnabled(find) && !IsWindowEnabled(preferences) &&
+                     diskTextEquals(path, L"Changed\nBeta\n") && !onp::Document::open(path).mixedEndings &&
+                     SendMessageW(editor, EM_GETMODIFY, 0, 0) == 0;
+          }),
+          "Confirmed save lost text or re-enabled a previously disabled dialog.");
+    for (const int command : {onp::SaveAs, onp::Open}) {
+        PostMessageW(window, WM_COMMAND, command, 0);
+        struct Picker {
+            HWND owner;
+            HWND window = nullptr;
+        } picker{window};
+        check(waitFor([&] {
+                  if (IsWindowEnabled(window))
+                      return false;
+                  EnumThreadWindows(
+                      GetWindowThreadProcessId(window, nullptr),
+                      [](HWND candidate, LPARAM data) -> BOOL {
+                          auto &picker = *reinterpret_cast<Picker *>(data);
+                          wchar_t name[64]{};
+                          GetClassNameW(candidate, name, 64);
+                          if (GetWindow(candidate, GW_OWNER) == picker.owner &&
+                              wcscmp(name, L"#32770") == 0 && IsWindowVisible(candidate) &&
+                              IsWindowEnabled(candidate)) {
+                              picker.window = candidate;
+                              return FALSE;
+                          }
+                          return TRUE;
+                      },
+                      reinterpret_cast<LPARAM>(&picker));
+                  return picker.window != nullptr;
+              }),
+              "The native file picker did not open.");
+        check(!IsWindowEnabled(find) && !IsWindowEnabled(preferences),
+              "A native file picker left a modeless editor dialog enabled.");
+        PostMessageW(picker.window, WM_COMMAND, IDCANCEL, 0);
+        check(waitFor([&] {
+                  return !IsWindow(picker.window) && IsWindowEnabled(find) && !IsWindowEnabled(preferences);
+              }),
+              "Cancelling a native file picker did not restore prior dialog states.");
+        check(diskTextEquals(path, L"Changed\nBeta\n") && text(editor) == L"Changed\nBeta\n",
+              "Cancelling a native file picker changed the current document.");
+    }
+    EnableWindow(preferences, TRUE);
+}
+
 void edgeCases(const std::wstring &executable) {
     keyboardReadiness(executable);
+    modalEditingSafety(executable);
     textFidelity(executable);
     editingRegressions(executable);
     saveCleanupRegression(executable);

@@ -1,3 +1,10 @@
+## OpenNotepad 0.1.12
+
+- F3 now reads the current search text and Match case option immediately, without requiring a Find next button click first. Editing the query no longer keeps searching the old value.
+- Modal confirmations and native Open/Save As pickers temporarily disable the other modeless application dialogs. Find/replace cannot change a captured document while a save/discard decision is pending.
+- Dialogs return to their prior enabled state after confirming or cancelling; a previously disabled dialog stays disabled. Nested modal scopes preserve that state.
+- Added regression coverage for live F3 queries, case sensitivity, modal save confirmation/cancellation, and cancelling native file pickers without modifying the current note.
+
 ## OpenNotepad 0.1.11
 
 - Files now open ready for typing instead of silently entering read-only mode. Read mode remains available explicitly with Ctrl+R; Escape exits it. Opening alone still leaves the file unmodified.
